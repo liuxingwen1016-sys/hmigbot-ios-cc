@@ -238,7 +238,7 @@ class ArkTSCodeGenerator:
             '@State': '@State',
             '@Binding': '@Link',
             '@ObservedObject': '@ObjectLink',
-            '@StateObject': '@Observed',
+            '@StateObject': '@State',
             '@EnvironmentObject': '@Consume',
         }
 

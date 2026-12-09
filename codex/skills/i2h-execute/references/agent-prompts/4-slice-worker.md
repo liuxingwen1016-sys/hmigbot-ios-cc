@@ -102,7 +102,7 @@ export class HomeViewModel {
   pathStack: NavPathStack | null = null;
   
   private networkService: NetworkService = new NetworkService();
-  private dbManager: DatabaseManager = new DatabaseManager();
+  private dbManager: DatabaseManager = DatabaseManager.getInstance();
 
   // Slice-2: 数据加载功能
   async loadData(): Promise<void> {

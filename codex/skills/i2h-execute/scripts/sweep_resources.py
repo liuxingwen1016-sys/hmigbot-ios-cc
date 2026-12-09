@@ -12,6 +12,30 @@ import re
 from pathlib import Path
 from typing import Set, Dict, List, Any
 
+_RESOURCE_TOKENS = re.compile(
+    r"""(?P<trivia>\s+|//[^\r\n]*|/\*.*?(?:\*/|\Z))"""
+    r"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`"""
+    r"""|[\w$]+|.""",
+    re.DOTALL,
+)
+_RESOURCE_ARGUMENT = re.compile(r"""(['"])app\.(media|color|string)\.(\w+)\1""")
+
+
+def resource_reference_offsets(source):
+    """Collect the offset and literal argument of actual ArkTS resource calls."""
+    tokens = [m for m in _RESOURCE_TOKENS.finditer(source) if m.lastgroup != 'trivia']
+    for call, opening, argument, closing in zip(tokens, tokens[1:], tokens[2:], tokens[3:]):
+        if (call[0], opening[0], closing[0]) == ('$r', '(', ')'):
+            match = _RESOURCE_ARGUMENT.fullmatch(argument[0])
+            if match:
+                yield call.start(), match[2], match[3]
+
+
+def resource_references(source):
+    for _, kind, name in resource_reference_offsets(source):
+        yield kind, name
+
+
 class ResourceSweeper:
     """资源扫描和转换器"""
 
@@ -57,17 +81,11 @@ class ResourceSweeper:
             'strings': set()
         }
 
-        # 正则表达式匹配 $r('app.type.name')
-        pattern = re.compile(r"\$r\('app\.(media|color|string)\.(\w+)'\)")
-
         for ets_file in search_dir.rglob('*.ets'):
             try:
                 content = ets_file.read_text(encoding='utf-8')
 
-                for match in pattern.finditer(content):
-                    res_type = match.group(1)
-                    res_name = match.group(2)
-
+                for res_type, res_name in resource_references(content):
                     if res_type == 'media':
                         refs['images'].add(res_name)
                     elif res_type == 'color':
@@ -258,110 +276,37 @@ class ResourceSweeper:
         }
 
     def _convert_color(self, color_name: str) -> Dict[str, Any]:
-        """转换单个颜色"""
-        # 在 iOS Colors.xcassets 中查找
-        colors_dir = self.ios_root / 'Colors.xcassets'
+        """Reuse the defined sRGB channels and alpha for each source appearance."""
+        from lib.ios_ui_dispatch import atomic_write, json_bytes
 
-        if not colors_dir.exists():
-            # 尝试在 Assets.xcassets 中查找
-            colors_dir = self.ios_root / 'Assets.xcassets'
+        spec = Path(__file__).resolve().parents[2] / 'i2h-spec/scripts'
+        if str(spec) not in sys.path:
+            sys.path.insert(0, str(spec))
+        from ios_color_values import colorset
 
-        if not colors_dir.exists():
-            return {
-                'success': False,
-                'type': 'color',
-                'name': color_name,
-                'reason': 'iOS 颜色资源目录不存在'
-            }
-
-        # 查找颜色定义
-        color_set = None
-        for colorset in colors_dir.rglob(f"{color_name}.colorset"):
-            color_set = colorset
-            break
-
-        if not color_set:
-            # 使用默认颜色
-            default_color = "#333333"
-            return self._add_color_to_json(color_name, default_color,
-                                          reason='iOS 中未找到，使用默认值')
-
-        # 读取 Contents.json
-        contents_file = color_set / 'Contents.json'
-        if not contents_file.exists():
-            return {
-                'success': False,
-                'type': 'color',
-                'name': color_name,
-                'reason': 'Contents.json 不存在'
-            }
-
+        result = {'type': 'color', 'name': color_name}
+        candidates = [path for path in self.ios_root.rglob(f'{color_name}.colorset/Contents.json')
+                      if path.resolve().is_relative_to(self.ios_root.resolve())]
         try:
-            contents = json.loads(contents_file.read_text())
-            colors = contents.get('colors', [])
-
-            if not colors:
-                return {
-                    'success': False,
-                    'type': 'color',
-                    'name': color_name,
-                    'reason': '颜色定义为空'
-                }
-
-            # 获取第一个颜色（light mode）
-            color_def = colors[0]
-            color_value = color_def.get('color', {})
-
-            # 转换为 HEX
-            hex_color = self._rgb_to_hex(color_value)
-
-            return self._add_color_to_json(color_name, hex_color)
-
-        except Exception as e:
-            return {
-                'success': False,
-                'type': 'color',
-                'name': color_name,
-                'reason': f'解析失败: {e}'
-            }
-
-    def _add_color_to_json(self, name: str, value: str, reason: str = None) -> Dict[str, Any]:
-        """添加颜色到 color.json"""
-        color_file = self.hmos_resources / 'base/element/color.json'
-        color_file.parent.mkdir(parents=True, exist_ok=True)
-
-        # 读取或创建 color.json
-        if color_file.exists():
-            colors = json.loads(color_file.read_text())
-        else:
-            colors = {'color': []}
-
-        # 添加新颜色
-        colors['color'].append({
-            'name': name,
-            'value': value
-        })
-
-        # 写回文件
-        color_file.write_text(json.dumps(colors, indent=2, ensure_ascii=False))
-
-        return {
-            'success': True,
-            'type': 'color',
-            'name': name,
-            'value': value,
-            'reason': reason
-        }
-
-    def _rgb_to_hex(self, color_def: Dict[str, Any]) -> str:
-        """RGB 转 HEX"""
-        try:
-            r = int(float(color_def.get('red', '0')) * 255)
-            g = int(float(color_def.get('green', '0')) * 255)
-            b = int(float(color_def.get('blue', '0')) * 255)
-            return f"#{r:02x}{g:02x}{b:02x}"
-        except:
-            return "#333333"  # 默认颜色
+            if len(candidates) != 1:
+                raise ValueError('源码中缺少唯一可复用的颜色定义')
+            palette = colorset(candidates[0])
+            writes = {}
+            for theme, variant in (('light', 'base'), ('dark', 'dark')):
+                path = self.hmos_resources / variant / 'element/color.json'
+                data = json.loads(path.read_bytes()) if path.is_file() else {'color': []}
+                rows = [item for item in data['color'] if item.get('name') == color_name]
+                if len(rows) > 1 or (rows and rows[0].get('value', '').upper() != palette[theme]):
+                    raise ValueError(f'已有 {theme} 色值与源码冲突')
+                if not rows:
+                    data['color'].append({'name': color_name, 'value': palette[theme]})
+                    writes[path] = json_bytes(data)
+            for path, encoded in writes.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                atomic_write(path, encoded)
+            return {**result, 'success': True, 'value': palette['light'], 'appearances': palette}
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            return {**result, 'success': False, 'reason': str(exc)}
 
     def _convert_string(self, str_name: str) -> Dict[str, Any]:
         """转换单个字符串"""
@@ -510,8 +455,14 @@ def _fix_svg(path):
 def main(argv=None):
     parser=argparse.ArgumentParser(); parser.add_argument('--project-root',required=True); parser.add_argument('--ios-root'); parser.add_argument('--output-json'); parser.add_argument('--output'); parser.add_argument('--all-svg',action='store_true'); parser.add_argument('--fix-svg',action='store_true')
     ns=parser.parse_args(argv); root=Path(ns.project_root); media=root/'entry/src/main/resources/base/media'; media.mkdir(parents=True,exist_ok=True)
-    ets='\n'.join(p.read_text(encoding='utf-8',errors='ignore') for p in (root/'entry/src/main/ets').rglob('*.ets')) if (root/'entry/src/main/ets').exists() else ''
-    refs=set(__import__('re').findall(r'app\.media\.([A-Za-z0-9_]+)',ets)); invalid=[]; warnings=[]
+    refs = {
+        name
+        for file in (root / 'entry/src/main/ets').rglob('*.ets')
+        for kind, name in resource_references(file.read_text(encoding='utf-8', errors='ignore'))
+        if kind == 'media'
+    }
+    invalid = []
+    warnings = []
     for p in sorted(media.glob('*.svg')):
         probs=svg_problems(p); referenced=p.stem in refs
         if ns.fix_svg and any(x.startswith('svg_namespace_prefixed') for x in probs): _fix_svg(p); probs=svg_problems(p)

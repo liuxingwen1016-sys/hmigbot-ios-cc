@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
 SCHEMA_VERSION = 2
+SOURCE_MODE = "source-authoritative"
+SOURCE_STATUS = "SOURCE_READY_RUNTIME_PENDING"
+SOURCE_HANDOFF = "spec/.i2h/source-authoritative-handoff.json"
 
 # Each stage has one canonical artifact group followed by explicit legacy
 # groups. Canonical paths always win when both generations are present.
@@ -153,6 +157,78 @@ def resolve_stage(root: str | Path, stage: str) -> StageResolution:
     return StageResolution(stage, (), False, groups[0])
 
 
+def _spec_runtime(root: Path, module: str):
+    """Locate the same Spec runtime in generated and installed layouts."""
+    from importlib import import_module
+
+    current = Path(__file__).resolve()
+    for scripts in (current.parents[3] / "skills/i2h-spec/scripts",
+                    current.parents[4] / ".agents/skills/i2h-spec/scripts",
+                    root / ".agents/skills/i2h-spec/scripts"):
+        if (scripts / (module + ".py")).is_file():
+            if str(scripts) not in sys.path:
+                sys.path.insert(0, str(scripts))
+            break
+    else:
+        raise ImportError("Spec validator is unavailable: " + module)
+    return import_module(module)
+
+
+def _source_handoff(root: Path) -> dict[str, Any]:
+    """Use the current runtime's normal source/policy/pending replay."""
+    return _spec_runtime(root, "source_authoritative_handoff").load(root)
+
+
+def component_selection(root: Path) -> dict[str, Any] | None:
+    """Only projects with identified replacements require the new contract."""
+    state = root / "spec/.i2h/component-choices.json"
+    evidence = root / "spec/.i2h/resources-inventory.json"
+    facts = []
+    if evidence.is_file():
+        try:
+            value = json.loads(evidence.read_bytes())
+        except json.JSONDecodeError:
+            # Legacy markers may seal an opaque Spec artifact at this alias.
+            # An identified choice still requires the normal strict JSON reader.
+            if state.exists() or state.is_symlink():
+                raise
+            value = {}
+        if isinstance(value, dict) and isinstance(value.get("resources"), dict):
+            facts = value["resources"].get("replacement_components", [])
+            if not isinstance(facts, list):
+                raise ValueError("replacement_components must be a list")
+    if not state.exists() and not state.is_symlink() and not facts:
+        return None
+    return _spec_runtime(root, "component_choices").check(root)
+
+
+def component_wait_summary(root: Path, start_ns: int, end_ns: int) -> dict[str, Any]:
+    if type(start_ns) is not int or type(end_ns) is not int or end_ns < start_ns:
+        raise ValueError("invalid conversion timing window")
+    state = root / "spec/.i2h/component-choices.json"
+    if state.exists() or state.is_symlink():
+        return _spec_runtime(root, "component_choices").wait_summary(root, start_ns, end_ns)
+    seconds = round((end_ns - start_ns) / 1e9, 3)
+    return {"developer_wait_seconds": 0.0, "conversion_seconds": seconds,
+            "raw_wall_seconds": seconds, "wait_evidence": None}
+
+
+def _source_marker(root: Path, stage: str, mode: str, status: str,
+                   artifacts: list, inputs_sha256: str | None) -> dict[str, Any]:
+    if stage != "i2h-spec" or mode != SOURCE_MODE or status != SOURCE_STATUS:
+        raise ValueError("source handoff requires the explicit i2h-spec mode/status pair")
+    if sum(isinstance(row, dict) and row.get("path") == SOURCE_HANDOFF for row in artifacts) != 1:
+        raise ValueError("source marker must bind the exact handoff artifact once")
+    handoff = _source_handoff(root)
+    if (not isinstance(handoff, dict)
+            or type(handoff.get("schema_version")) is not int or handoff["schema_version"] != 1
+            or handoff.get("mode") != SOURCE_MODE or handoff.get("status") != SOURCE_STATUS
+            or handoff.get("source_ready") is not True or handoff.get("runtime_verified") is not False
+            or normalize_hash(handoff.get("target_input_sha256")) != normalize_hash(inputs_sha256)):
+        raise ValueError("source handoff readiness/input does not match the marker")
+    return handoff
+
+
 def write_marker(
     path: str | Path,
     stage: str,
@@ -164,10 +240,12 @@ def write_marker(
     producer: str = "i2h-run",
     fixture: bool = False,
     metadata: dict[str, Any] | None = None,
+    status: str = "PASS",
 ) -> dict[str, Any]:
     """Write a content-addressed schema-2 marker atomically."""
     marker = Path(path)
     root_path = Path(root).expanduser().resolve() if root else marker.parent.resolve()
+    resolved_marker = marker.resolve()
     artifacts: list[dict[str, str]] = []
     for item in artifact_paths:
         artifact = Path(item)
@@ -175,13 +253,32 @@ def write_marker(
             artifact = root_path / artifact
         if not artifact.is_file():
             raise FileNotFoundError(artifact)
-        rel = artifact.resolve().relative_to(root_path).as_posix()
+        resolved_artifact = artifact.resolve()
+        if resolved_artifact == resolved_marker:
+            raise ValueError(f"Marker cannot seal itself as an artifact: {artifact}")
+        rel = resolved_artifact.relative_to(root_path).as_posix()
         artifacts.append({"path": rel, "sha256": file_sha256(artifact)})
+    if stage == "i2h-spec" and (selection := component_selection(root_path)) is not None:
+        if not selection["complete"]:
+            raise ValueError("replacement_component_selection_required")
+        binding = selection.get("reference")
+        if binding and not any(row["path"] == binding["path"] for row in artifacts):
+            artifacts.append(binding)
+    if stage == 'i2h-spec' and (root_path / '.migbot/config.json').is_file():
+        configured = json.loads((root_path / '.migbot/config.json').read_bytes())
+        if isinstance(configured, dict) and configured.get('bundle_identity_policy') == 'source-ios-v1':
+            binding = _spec_runtime(root_path, 'ios_bundle_identity').reference(root_path)
+            if not any(row['path'] == binding['path'] for row in artifacts):
+                artifacts.append({key: binding[key] for key in ('path', 'sha256')})
     artifacts.sort(key=lambda row: row["path"])
+    if mode == SOURCE_MODE or status == SOURCE_STATUS:
+        _source_marker(root_path, stage, mode, status, artifacts, inputs_sha256)
+    elif status != "PASS":
+        raise ValueError("write_marker status must be PASS outside explicit source mode")
     payload: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "stage": stage,
-        "status": "PASS",
+        "status": status,
         "mode": mode,
         "producer": producer,
         "inputs_sha256": normalize_hash(inputs_sha256),
@@ -251,7 +348,8 @@ def validate_marker(
         result["errors"].append("marker_schema_unsupported")
     if payload.get("stage") != stage:
         result["errors"].append("marker_stage_mismatch")
-    if payload.get("status") not in ("PASS", "complete", "COMPLETED"):
+    source_mode = payload.get("mode") == SOURCE_MODE or payload.get("status") == SOURCE_STATUS
+    if not source_mode and payload.get("status") not in ("PASS", "complete", "COMPLETED"):
         result["errors"].append("marker_status_invalid")
     actual = normalize_hash(payload.get("inputs_sha256") or payload.get("input_sha256"))
     expected = normalize_hash(expected_hash)
@@ -268,28 +366,56 @@ def validate_marker(
                 result["errors"].append("marker_content_hash_mismatch")
             if root:
                 root_path = Path(root).expanduser().resolve()
+                resolved_marker = marker.resolve()
                 for item in artifacts:
                     if not isinstance(item, dict) or not item.get("path") or not item.get("sha256"):
                         result["errors"].append("artifact_record_invalid")
                         continue
                     artifact = root_path / str(item["path"])
+                    resolved_artifact = artifact.resolve()
                     try:
-                        artifact.resolve().relative_to(root_path)
+                        resolved_artifact.relative_to(root_path)
                     except ValueError:
                         result["errors"].append("artifact_outside_root")
                         continue
-                    if not artifact.is_file():
-                        result["errors"].append("artifact_missing")
-                    elif file_sha256(artifact) != normalize_hash(item["sha256"]):
-                        result["errors"].append("artifact_hash_mismatch")
+                    if resolved_artifact == resolved_marker:
+                        result["errors"].append("artifact_marker_self_reference")
+                        continue
+                    observed = file_sha256(artifact) if artifact.is_file() else None
+                    expected_artifact = normalize_hash(item["sha256"])
+                    if observed != expected_artifact or observed is None:
+                        code = "artifact_missing" if observed is None else "artifact_hash_mismatch"
+                        result["errors"].append(code)
+                        result.setdefault("artifact_findings", []).append({
+                            "code": code, "path": item["path"],
+                            "expected_sha256": expected_artifact, "actual_sha256": observed,
+                        })
     else:
         result["legacy"] = True
         result["warnings"].append("legacy_marker_schema")
+    if source_mode:
+        try:
+            if schema != SCHEMA_VERSION or root is None:
+                raise ValueError("source marker needs schema 2 and the explicit project root")
+            handoff = _source_marker(Path(root).expanduser().resolve(), payload.get("stage"),
+                                     payload.get("mode"), payload.get("status"),
+                                     payload.get("artifacts", []), actual)
+        except (OSError, ValueError, ImportError, TypeError, KeyError) as exc:
+            result["errors"].append("source_handoff_invalid")
+            result["source_handoff_diagnostic"] = str(exc)
+        else:
+            result.update({"mode": SOURCE_MODE, "status": SOURCE_STATUS,
+                           "source_conversion_ready": True, "runtime_acceptance_complete": False,
+                           "source_authoritative_handoff": {"path": SOURCE_HANDOFF,
+                               "sha256": file_sha256(Path(root) / SOURCE_HANDOFF)},
+                           "source_authoritative_pending": handoff["pending"]})
     # Schema-1 markers remain readable for migration diagnostics, but they do
     # not carry content-addressed evidence and therefore cannot satisfy a
     # stage completion gate.  Callers that want to permit them can inspect
     # ``legacy`` and rewrite with write_marker().
     result["valid"] = not result["errors"] and schema == SCHEMA_VERSION
+    if source_mode and not result["valid"]:
+        result["source_conversion_ready"] = False
     return result
 
 
@@ -327,4 +453,16 @@ def stage_status(
         "warnings": warnings,
         "errors": errors,
     })
+    if checked.get("artifact_findings"):
+        result["artifact_findings"] = checked["artifact_findings"]
+    if "source_conversion_ready" in checked:
+        for key in ("mode", "status", "source_conversion_ready", "runtime_acceptance_complete",
+                    "source_authoritative_handoff", "source_authoritative_pending", "source_handoff_diagnostic"):
+            if key in checked:
+                result[key] = checked[key]
+        result["source_conversion_ready"] = bool(result["valid"] and checked["source_conversion_ready"])
     return result
+
+
+if __name__ == "__main__":
+    sys.exit("marker_contract.py is a library module. Import write_marker or run the stage entry point.")

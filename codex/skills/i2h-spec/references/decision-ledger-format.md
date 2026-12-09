@@ -51,7 +51,7 @@
 **Rationale**: {决策理由，必须详细说明}  
 **Retry Count**: {尝试修复次数}  
 **Decision Date**: {ISO 8601 时间戳}  
-**Approval Source**: auto-policy | user-confirmed | default-policy
+**Approval Source**: auto-policy | user-confirmed | default-policy（替换组件仅接受明确 user-confirmed，机器绑定见 component-selection.md）
 
 **Details**:
 - {问题详情}
@@ -268,7 +268,7 @@ decision-ledger.md 中的 finding ID 必须与 open-findings.json 中的 ID 一�
 ```markdown
 # Decision Ledger
 
-**项目**: Cuike  
+**项目**: DemoApp  
 **生成时间**: 2024-11-03T12:00:00Z
 
 ---

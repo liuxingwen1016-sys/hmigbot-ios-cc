@@ -34,7 +34,7 @@
 ### Execute 阶段 brief 落点
 - spec/execution/briefs/（由 i2h-execute 启动时自建，填充 batch_NN / stage2 / group_NN brief）
 
-### grill #2 决策清单（追加至 spec/decision-ledger.md）
+### grill #2 决策清单（获准后追加至 spec/decision-ledger.md）
 - 新增 D 编号决策: N 条（C6–C11 / C13–C14 / C17 类目）
 - **默认原则确认表**（C6 / C8 无鸿蒙对等残余项，默认阻断；每行改判为 降级 / 留桩 / 砍 / 换 后 [1] 才可选）
   | # | 类目 | 实例 | 默认裁定 | 可改为 |

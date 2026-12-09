@@ -1,0 +1,15 @@
+{
+  "forms": [{
+    "name": "PublicCard",
+    "displayName": "$string:public_card_name",
+    "description": "$string:public_card_description",
+    "src": "./ets/cards/PublicCard.ets",
+    "uiSyntax": "arkts",
+    "isDefault": true,
+    "isDynamic": true,
+    "updateEnabled": false,
+    "renderingMode": "autoColor",
+    "defaultDimension": "1*2",
+    "supportDimensions": ["1*1", "1*2"]
+  }]
+}

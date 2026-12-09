@@ -44,6 +44,32 @@ Exit codes:
 
 All scripts emit UTF-8 JSON to `--output-json` or stdout.
 
+## iOS final replay
+
+For an approved iOS final pass, the launcher keeps the original detector reports and
+replays fingerprints with typed position keys. The public `loop_runner.py` accepts
+legacy numeric positions and stable ArkUI finding IDs. Invalid inputs emit
+`INCOMPLETE`. `STALLED` means the native runner compared two valid snapshots
+and found the same unresolved fingerprint. If the bundled comparator fails during an unscoped iteration, keep
+the detector JSON for diagnosis and rerun before finalizing.
+
+Set `I2H_ARKUI_SDK_COMMON` to the actual project's ArkUI SDK `common.d.ts` and
+`I2H_ARKUI_SDK_SHA256` to its lowercase SHA-256 to enable source- and SDK-bound
+event checks. This works for `verify_arkui_safety.py` and the approved iOS final
+iteration. The tool records the original report alongside the evidence-adjusted
+report. When the callback type or the SDK declaration cannot be resolved, the
+native finding continues to apply.
+
+For a business literal that the native audit mistakes for a placeholder, the
+approved Plan may bind `spec/baseline/plans/resource-initial-values.json` as a
+marker artifact. The schema-1 object has `status: approved`, the current UI
+approval's `confirmation_ref` and a `values` list. Each row carries
+`target_file`, `locale`, `key`, `value`, `source_symbol`, `source_ref`, `consumer_ref`,
+`approved_by`, `approved_at` and `reason`. Both refs contain the relative
+`file`, exact `line` and SHA-256. The current rule covers the literal `XXX`
+declared in Swift, read by an explicit ArkTS resource call and shared by the
+key's localizations. The original L5 evidence remains in the audit archive.
+
 ## Cross-skill access
 
 Skills outside a2h-execute (e.g. a2h-verify CHECK-2/3 sanity in Phase 3)

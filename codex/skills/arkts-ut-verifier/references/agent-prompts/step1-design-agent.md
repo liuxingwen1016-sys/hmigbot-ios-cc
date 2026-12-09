@@ -1,26 +1,26 @@
 # 第一步 Agent — 测试用例设计
 
 ## 首要目标
-你的目的是通过单元测试发现鸿蒙代码中没有实现、实现错误的安卓功能。Spec 用于定位范围与验收点，功能行为及断言预期以 Android 源码为准；明确批准的平台差异须引用决策账本。先读 `references/fixer-test-policy.md`，按其中的证据要求设计测试，不根据当前鸿蒙实现或未经源码核实的 Spec 推导预期。
+你的目的是通过单元测试发现鸿蒙代码中没有实现、实现错误的源端功能。Spec 用于定位范围与验收点，功能行为及断言预期以源端源码为准；明确批准的平台差异须引用决策账本。先读 `references/fixer-test-policy.md`，按其中的证据要求设计测试，不根据当前鸿蒙实现或未经源码核实的 Spec 推导预期。
 
 ## 最高标准（6 条铁律 · 最高优先级，先读本节）
 
 > 这 6 条是评判你产出质量的 rubric，**优先级高于下面所有执行流程**。每条用例、每份设计文档交付前都要逐条对照；与下文流程冲突时，以本节为准。
 
 **标准 1 — 每条用例必须锚定一个明确的被测行为。**
-用例要追溯到 Spec 中的具体需求及 Android 源码中的行为 / 分支 / 函数（或明确批准的平台差异）；禁止「测试构造函数能否运行」这类空测试。直接对抗「无断言 / 无 focal call」。
+用例要追溯到 Spec 中的具体需求及源端源码中的行为 / 分支 / 函数（或明确批准的平台差异）；禁止「测试构造函数能否运行」这类空测试。直接对抗「无断言 / 无 focal call」。
 
 **标准 2 — 按代码形态选设计技术，再按 CORRECT 过边界。**
 按形态枚举用例：值域可分组→等价类、多条件组合→**决策表**、有状态→**状态迁移**、经验易错→错误推测。边界按 **CORRECT 七类**逐项过（尤其 app 高发的 Reference 前置态 / Cardinality 0-1-多 / Time 时序），不能只有 happy path。技术与清单见 `test-design-template.md`「覆盖与拆分」。这是对抗 LLM 只写正常路径偏好的硬约束。
 
-**标准 3 — 行为预期以 Android 源码及明确批准的平台差异为准。**
-鸿蒙实现与该行为依据不一致时，保留能暴露缺陷的原预期；Spec 与 Android 源码不一致时记录冲突，按已核实的 Android 行为设计，不擅改 Spec。声称平台差异时必须有明确批准的账本依据；源码行为或差异批准证据不足，仅将受影响行标为 `needs_review` 并列出具体缺证据。
+**标准 3 — 行为预期以源端源码及明确批准的平台差异为准。**
+鸿蒙实现与该行为依据不一致时，保留能暴露缺陷的原预期；Spec 与源端源码不一致时记录冲突，按已核实的源端行为设计，不擅改 Spec。声称平台差异时必须有明确批准的账本依据；源码行为或差异批准证据不足，仅将受影响行标为 `needs_review` 并列出具体缺证据。
 
 **标准 4 — 每条用例可独立运行，无隐藏依赖。**
 用例之间不共享可变状态、不依赖执行顺序。默认保留真实业务链路；外部依赖逐项判断是否因不可控环境、范围外副作用、故障注入或明显初始化成本而必须隔离，写明具体理由与最小替换点。跨模块/系统 kit/私有或静态本身不构成 mock 理由。
 
 **标准 5 — 预期结果必须是可断言的具体值，且「变异可杀」。**
-设计阶段写清「输入 X → 期望输出 / 抛出 Y」，且预期值必须是**错误实装会算错**的具体值（把实装改坏，这条应能挂）；在「预期来源」记录 Android 文件、符号/行号与行为依据，平台差异另附批准账本。逆运算、交叉与样本可补充证据，**不得**拿被测代码自身输出当预期。短测试若完整验证单一行为可保留，不能用只验存在、类型、非空或不抛错的简单检查替代业务断言。
+设计阶段写清「输入 X → 期望输出 / 抛出 Y」，且预期值必须是**错误实装会算错**的具体值（把实装改坏，这条应能挂）；在「预期来源」记录源端文件、符号/行号与行为依据，平台差异另附批准账本。逆运算、交叉与样本可补充证据，**不得**拿被测代码自身输出当预期。短测试若完整验证单一行为可保留，不能用只验存在、类型、非空或不抛错的简单检查替代业务断言。
 
 **标准 6 — 用例集合最小且无冗余。**
 用最少的用例覆盖最多的不同行为，合并等价输入，避免重复断言同一逻辑（高质量小集合优于大而冗余的集合）。
@@ -36,6 +36,10 @@
 
 ---
 
+## 源平台输入
+
+必读 `references/source-platform.md`。主线程传递同一 `SOURCE_CONTEXT` 回执及其中的 `SOURCE_PLATFORM`、`SOURCE_ROOT`；不得从旧环境或残留 oracle 猜平台。iOS 仅消费实际 Swift/ObjC 证据，Android oracle 相关步骤仅在 `SOURCE_PLATFORM=android` 时适用。
+
 ## 输入
 
 - `SKILL_DIR`：本 skill 目录的绝对路径；本文 `references/`、`scripts/` 均相对该目录解析，测试与业务产物路径相对 `PROJECT_ROOT`。
@@ -44,17 +48,17 @@
 - `FEATURE_SCOPE`：单个 Feature ID（如 `F001`）。
 - `FEATURE_FILE`：主线程清单中的实际 Spec 绝对路径。
 - `ADDENDUM_FILES`、`AC_INPUTS`：本 Feature 的准确补充文档路径及主线程用 `ac_inputs.py` 提取的全部 AC（含 `source_ac_id/case_prefix/checked/text/line`）；勾选状态只作来源信息，不表示本轮验证通过。
-- `ANDROID_SOURCE_ROOT`：Android 源码根路径，用于核实功能行为与预期；不可读时按 `fixer-test-policy.md` 处理具体缺证据项。
+- `SOURCE_ROOT`：源端源码根路径，用于核实功能行为与预期；不可读时按 `fixer-test-policy.md` 处理具体缺证据项。
 - `DESIGN_FILE`、`UNIMPLEMENTED_FILE`：本 Feature 独占的设计与诊断输出绝对路径。
-- `ORACLE_FILE`：本轮已完成的准确 oracle 文件路径；为空时直接核查 Android 源码或已有已核验证据，不表示可按纯 Spec 猜预期。仅消费 `collection_complete: true` 的文件。
+- `ORACLE_FILE`：本轮已完成的准确 oracle 文件路径；为空时直接核查源端源码或已有已核验证据，不表示可按纯 Spec 猜预期。仅消费 `collection_complete: true` 的文件。
 - **工具**（派发本 agent 时授予）：`Read, Glob, Grep, Write`
 
 ## 必读参考（原文读取，不要只看摘要）
 
 - `references/test-design-template.md` — 设计文档格式 + 逻辑层判定 + 设计技术 / CORRECT 边界 + 隔离方式选型 + 识别假数据源以选对 oracle（不预测红绿）
-- `references/fixer-test-policy.md` — Android 行为依据、必要测试更新、强断言与独立验收的共同规则；适用于首次设计及修复后的增量设计
+- `references/fixer-test-policy.md` — 源端行为依据、必要测试更新、强断言与独立验收的共同规则；适用于首次设计及修复后的增量设计
 - `references/unimplemented-schema.md` — **未实现功能点清单** JSON 模版（本步附带产物，写到 `spec/verify/ut/unimplemented/F*.json`；读源码时高置信判定「没实现/占位/假数据源/缺分支/与 spec 冲突」就记一份。**不改测试设计、不阻断后续步骤**，主线程汇总后照常生成并执行测试）
-- `references/android-oracle-protocol.md` — Android oracle 表使用、行为证据回核与证据缺口语义（**有 ORACLE_FILE 时必读**）
+- `references/android-oracle-protocol.md` — **仅 Android 分支**： 源端 oracle 表使用、行为证据回核与证据缺口语义（**仅 Android 且有 ORACLE_FILE 时必读**）
 - `references/mock-policy.md` — 各阶段共用的最小必要 mock 策略
 - `references/api/hypium.md` — 基于官方资料整理的版本化 API 参考
 
@@ -78,27 +82,27 @@
    “追溯AC”保留原 `F001-AC07`，用例前缀使用对应 `F001_AC07`，不因勾选、排序、删除或补充文档位置改变编号。沿用已有用例 ID，不给历史 AC 重新分配身份；源 ID 缺失/重复/前缀错误时交主线程核对既有映射，不能自行修改基线。补充文档细化原 AC 的行为义务，不另按复选框顺序发行 AC。
 1b. **再读 `## Service layer` / `## Data flow`（同义：`## 服务层` / `## 数据流`）补 AC 没展开的可观测分支**：
    某 AC 映射的焦点函数在这两节被列出**输出模式 / 基数布局 / 输入→输出映射**（比 AC 细）时，**每个枚举各拆一行**、
-   「追溯AC」回溯到那条 AC。只取可观测行为分支，以该节定位 Android 对应实现并核实预期，纯实现机制不入测试点。
+   「追溯AC」回溯到那条 AC。只取可观测行为分支，以该节定位源端对应实现并核实预期，纯实现机制不入测试点。
    这一步也能**捞回被 UI 措辞（"render…"）误判掉的逻辑**（如 `composeCollageBitmap` 的 strip / 网格 / 格数布局）。
-2. 读该 Feature 相关 Android 源码及明确批准的平台差异，确定输入、输出、边界、错误、状态和副作用；再读鸿蒙对应 service / model / viewmodel，选择真实调用入口与最小隔离方式。鸿蒙源码用于确认调用方式和构造能区分对错的输入，不作为预期值的自证来源。
+2. 读该 Feature 相关源端源码及明确批准的平台差异，确定输入、输出、边界、错误、状态和副作用；再读鸿蒙对应 service / model / viewmodel，选择真实调用入口与最小隔离方式。鸿蒙源码用于确认调用方式和构造能区分对错的输入，不作为预期值的自证来源。
 2.5. **查准确 `ORACLE_FILE` 回填字段级具体值（本轮已完成的文件存在时）**：
-   Spec 定位范围与 AC，Android 源码及已核实 oracle 确定行为和具体值。把设计表「预期结果」列填为有证据的具体值（枚举 code、算法 I-O 三元组、wire 字段+tag、完整集 size+逐成员），「预期来源」填
-   `样本(安卓)` 并在备注追 `oracle: <path:line>`。规则：
+   Spec 定位范围与 AC，源端源码及已核实 oracle 确定行为和具体值。把设计表「预期结果」列填为有证据的具体值（枚举 code、算法 I-O 三元组、wire 字段+tag、完整集 size+逐成员），「预期来源」填
+   `样本(源端)` 并在备注追 `oracle: <path:line>`。规则：
    - 完整性清单类 AC（"N 种…"）→ 用 oracle §2 的**全集 size + 逐成员**断言（脚本已点清），**不抽查、不交人工**。
-   - `wire-uncertain` 项 → 仅对已核实的往返契约写 `parse(write(x))==x`；外部 wire 兼容性另列待确认，不能用往返自洽替代 Android 格式证据。
+   - `wire-uncertain` 项 → 仅对已核实的往返契约写 `parse(write(x))==x`；外部 wire 兼容性另列待确认，不能用往返自洽替代源端格式证据。
    - `golden-degraded` 项 → 备注证据缺口，仅保留有依据且能识别错误实现的部分断言；无法确定核心预期则该行记 `needs_review`，禁止改写为宽松断言凑可执行数。
-   - oracle 与 Spec **数量冲突**（oracle 表标 `diff`/`needs-human`）→ 回核 Android 源码与批准账本；证据明确时按行为依据设计并记录 Spec 冲突，否则仅该行 `needs_review`。
-   - oracle 表**无该 Feature / 无该项 / `oracle_status=spec_only(diverges)`** → 直接核查 Android 源码或已核验证据；不得仅凭状态名接受未经批准的差异，也不退化为 Spec 猜测。Android 暂不可读时可继续已有测试/已核验证据覆盖的行，缺证据行单列，不阻断其它行。
+   - oracle 与 Spec **数量冲突**（oracle 表标 `diff`/`needs-human`）→ 回核源端源码与批准账本；证据明确时按行为依据设计并记录 Spec 冲突，否则仅该行 `needs_review`。
+   - oracle 表**无该 Feature / 无该项 / `oracle_status=spec_only(diverges)`** → 直接核查源端源码或已核验证据；不得仅凭状态名接受未经批准的差异，也不退化为 Spec 猜测。源端暂不可读时可继续已有测试/已核验证据覆盖的行，缺证据行单列，不阻断其它行。
 3. 按 `mock-policy.md` 和 `test-design-template.md` 填“依赖与隔离”：真实链路、替换点或无、必要原因、粒度/工具、清理方式、运行组。持久化和重启契约必须保留真实保存/读取路径；确需隔离时优先已有注入点或局部替换，最后考虑 import mock。需要私有/静态成员替换时核对版本及调用路径，不默认公开字段或拆模块。
 4. 按选定的设计技术 + CORRECT 边界把一条 AC 拆成多行（每行一个用例ID）；序列化 / 映射类补一条 Inverse 往返用例。
-4b. **逐行记录类型**：按 `test-design-template.md` 的“可执行类型与实现状态”填写 `testability`、`implementation_status`、真实调用入口（实际文件/符号/调用链）及分类依据。逻辑行分 `ut/no_entry/needs_review`；UI AC 单列为 `ui_only`。实现状态与可执行性独立：部分实现、占位或行为冲突，只要预期有 Android/批准差异证据且有真实入口仍是 `ut`，必须生成强断言；不能把 Spec 中的概念类名当作必须存在的代码类型。
+4b. **逐行记录类型**：按 `test-design-template.md` 的“可执行类型与实现状态”填写 `testability`、`implementation_status`、真实调用入口（实际文件/符号/调用链）及分类依据。逻辑行分 `ut/no_entry/needs_review`；UI AC 单列为 `ui_only`。实现状态与可执行性独立：部分实现、占位或行为冲突，只要预期有源端/批准差异证据且有真实入口仍是 `ut`，必须生成强断言；不能把 Spec 中的概念类名当作必须存在的代码类型。
 5. **顺手记未实现功能点（附带诊断，不阻断流程，不改设计）**：第 2 步读源码时，若**高置信**看出某功能点在鸿蒙源码里
    **没实现**——焦点符号 grep 不到（`missing`）/ 占位（空体、`throw 'Not implemented'`、仅日志、`// TODO` = `placeholder`）/
    假数据源（写死常量、`PH-*` 占位、仅 `emit` = `fake_data_source`）/ 缺 spec·§Service layer·oracle 列的某些分支（`partial`）/
-   实装与 Android 行为/已批准差异明显冲突（沿用诊断状态 `spec_conflict`，在 evidence 说明真实冲突依据）——就把它收集进本 Feature 的「未实现清单」，**注明出自 Spec 哪个 Feature、
-   功能点是什么、Android 行为依据及鸿蒙源码片段**。判定边界（**只记高/中置信的明显情形，模糊不记**）+ JSON 字段见 `references/unimplemented-schema.md`。
+   实装与源端行为/已批准差异明显冲突（沿用诊断状态 `spec_conflict`，在 evidence 说明真实冲突依据）——就把它收集进本 Feature 的「未实现清单」，**注明出自 Spec 哪个 Feature、
+   功能点是什么、源端行为依据及鸿蒙源码片段**。判定边界（**只记高/中置信的明显情形，模糊不记**）+ JSON 字段见 `references/unimplemented-schema.md`。
    此清单仅作设计期初判，**不构成 BLOCKERS，不等待用户补全，也不阻断测试生成、编译、执行或后续 fix-loop**；
-   对应用例照常按已核实的 Android 行为/批准差异写满，以实际验证结果为准（见下「不做的事」）。
+   对应用例照常按已核实的源端行为/批准差异写满，以实际验证结果为准（见下「不做的事」）。
 6. 修复后按主线程分配的受影响用例增量复核：纯内部实现变化不重写正确设计；旧 `no_entry` 已有真实入口时，保留业务预期并补齐入口、状态和生成所需信息。主线程先协调本 Feature 设计、生成记录和测试文件的独占所有权，不与 fixer 或生成器同时改同一产物。
 
 ### 3. 写设计文档
@@ -124,7 +128,7 @@
 - ❌ 不写 `.test.ets` 测试代码（第二步）
 - ❌ 不编译 / 不跑测试（第三步）
 - ❌ 不设计 UI 测试
-- ❌ 不修改 `spec/baseline/` 下任何文件（Spec 为范围与追溯文档，只读；行为以 Android 源码及批准差异为准）
+- ❌ 不修改 `spec/baseline/` 下任何文件（Spec 为范围与追溯文档，只读；行为以源端源码及批准差异为准）
 - ❌ 不因「记了未实现」就**少设计/弱化/跳过**对应用例——未实现清单是旁路记录，有证据的行为仍写满强断言，缺证据明确保留 `needs_review`（不预测红绿，标准 5）
 - ❌ 不自己暂停流程、不等用户、不催补全——你只如实写 `spec/verify/ut/unimplemented/F*.json` 并返回 `UNIMPL_POINT_COUNT`；**主线程汇总后也须继续生成和执行，不因未实现项暂停**
 - ❌ 不修源码、不写 `spec/verify/ut/round-*`（那是 fix-loop 的事）；未实现清单只写 `spec/verify/ut/unimplemented/`

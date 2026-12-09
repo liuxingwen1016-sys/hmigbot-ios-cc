@@ -59,12 +59,12 @@ done
 # （AIPPT FV-1 T1）。本脚本就在真实 scripts/ 里，无条件以它为准（父进程继承来的别的 skill 值也纠正）。
 export ARKTS_SKILL_DIR="$SCRIPT_DIR"
 
-# 跑 structural_loop：有二进制走子命令自调，否则用系统解释器跑 .py
+# 由 launcher 统一核验 iOS FV 范围。没有 Python 时继续执行原始二进制。
 run_structural_loop() {
-    if [[ -n "$ENTRY_BIN" ]]; then
-        "$ENTRY_BIN" structural_loop "$@"
-    else
+    if [[ -n "$PY" ]]; then
         "$PY" "$STRUCTURAL_LOOP" "$@"
+    else
+        "$ENTRY_BIN" structural_loop "$@"
     fi
 }
 
@@ -259,11 +259,11 @@ print("\n".join(str(value) for value in summary))
         echo "[run_loop.sh] CONTINUE → dispatch repair worker with result.dispatch_prompt, then re-invoke this script" >&2
     elif [[ "$LOOP_EXIT" -eq 0 ]]; then
         FINAL_JSON=$([[ "$MODE" == "pipeline" ]] && echo "loops-final-structural-closure" || echo "loops-$MODE-$TARGET")
-        # 提示里给出本机实际可用的调用方式（编译态用 _entry.bin 子命令，否则系统解释器）
-        if [[ -n "$ENTRY_BIN" ]]; then
-            FINAL_CMD="$ENTRY_BIN structural_loop finalize"
-        else
+        # 新版 launcher 在 finalize 中再次复核 iOS 适用范围。
+        if [[ -n "$PY" ]]; then
             FINAL_CMD="$PY $STRUCTURAL_LOOP finalize"
+        else
+            FINAL_CMD="$ENTRY_BIN structural_loop finalize"
         fi
         echo "[run_loop.sh] CONVERGED → call: $FINAL_CMD --state-file $STATE_NATIVE --output-json $LOG_DIR_NATIVE/$FINAL_JSON.json" >&2
         echo "[run_loop.sh] NOTE: finalize 会跑 detector 完成度闸；缺项将判 INCOMPLETE 而非 PASS" >&2

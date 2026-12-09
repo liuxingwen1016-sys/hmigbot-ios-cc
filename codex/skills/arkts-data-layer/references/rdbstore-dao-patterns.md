@@ -4,7 +4,14 @@
 
 ---
 
-## RdbStore 单例初始化
+## RdbStore 打开、迁移与发布
+
+按生产数据库文件、Context 作用域和访问路径确定唯一 Store owner。先确认是复用现有 DAO、
+兼容既有表，还是新建仓储。同一个 owner 的并发调用必须等待同一个 opening；持有过渡句柄
+期间，DAO 只能等待初始化完成。失败后清理该 owner 持有的过渡句柄，并允许下一次重试。
+
+下面的合成例给旧表增加 `title`，已有值保留。示例中空标题可用文件名回填，项目需根据
+实际数据语义确认回填、冲突和唯一键策略。版本 2 可以从新库、旧库或补列后中断的旧库恢复。
 
 ```typescript
 import { relationalStore } from '@kit.ArkData'
@@ -12,6 +19,9 @@ import { relationalStore } from '@kit.ArkData'
 export class AppDatabase {
   private static instance: AppDatabase | null = null
   private rdbStore: relationalStore.RdbStore | null = null
+  private opening: Promise<void> | null = null
+
+  private constructor() {}
 
   static getInstance(): AppDatabase {
     if (!AppDatabase.instance) {
@@ -20,19 +30,63 @@ export class AppDatabase {
     return AppDatabase.instance
   }
 
-  async init(context: Context): Promise<void> {
-    this.rdbStore = await relationalStore.getRdbStore(context, {
+  init(context: Context): Promise<void> {
+    if (this.rdbStore !== null) return Promise.resolve()
+    if (this.opening === null) {
+      this.opening = this.openAndPrepare(context).finally(() => { this.opening = null })
+    }
+    return this.opening
+  }
+
+  private async openAndPrepare(context: Context): Promise<void> {
+    const store = await relationalStore.getRdbStore(context, {
       name: 'app.db',
       securityLevel: relationalStore.SecurityLevel.S1  // S1=低安全，S2=中，S3=高，S4=极高
     })
-    await this.createTables()
-  }
+    try {
+      if (store.version > 2) throw new Error('The store version is newer than this schema')
+      await store.executeSql(
+        "CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, filename TEXT NOT NULL, title TEXT NOT NULL DEFAULT '')"
+      )
+      const columns = await store.querySql('PRAGMA table_info(media)')
+      let hasTitle = false
+      try {
+        const name = columns.getColumnIndex('name')
+        while (columns.goToNextRow()) {
+          hasTitle = hasTitle || columns.getString(name) === 'title'
+        }
+      } finally {
+        columns.close()
+      }
+      if (!hasTitle) {
+        await store.executeSql("ALTER TABLE media ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+      }
 
-  private async createTables(): Promise<void> {
-    const store = this.getStore()
-    await store.executeSql(CREATE_MEDIA_TABLE)
-    await store.executeSql(CREATE_MEDIA_INDEX)
-    // 添加更多建表语句...
+      if (store.version < 2) {
+        store.beginTransaction()
+        try {
+          await store.executeSql("UPDATE media SET title = filename WHERE title = ''")
+          store.commit()
+        } catch (failure) {
+          try {
+            store.rollBack()
+          } catch {
+            // Record rollback diagnostics and let the owner discard this handle.
+          }
+          throw failure
+        }
+      }
+      await store.executeSql('CREATE INDEX IF NOT EXISTS idx_media_title ON media(title)')
+      if (store.version < 2) store.version = 2
+      this.rdbStore = store
+    } catch (failure) {
+      try {
+        await store.close()
+      } catch {
+        // Report cleanup failures through the owner diagnostics in production.
+      }
+      throw failure
+    }
   }
 
   getStore(): relationalStore.RdbStore {
@@ -41,6 +95,19 @@ export class AppDatabase {
   }
 }
 ```
+
+### 迁移步序和验证
+
+1. **结构**。在目标 SDK 与实际表结构上读取命中条件。使用当前可见结构逐表、逐列探测，关闭
+   ResultSet，再做可重复的 DDL。把 DDL 写入和依赖该结构的探测分开，保留提交边界。
+2. **数据**。在结构可用后启动数据事务，按已确认的编码、空值、关系、删除和冲突规则回填。
+   失败回滚；数据事务成功后继续下一阶段，任一步中断重启均可重新核对和执行。
+3. **约束及索引**。确认列和关联数据到位，再按实际查询及约束创建索引或作一致性核对。
+4. **发布**。最后写目标版本，再发布 ready。业务读写只使用 ready 句柄。版本值标识阶段完成，
+   迁移验证仍需核对实际 schema 与数据。
+
+验证夹具使用与生产一致的 Context 作用域、数据库路径和权限。记录首装、旧版本及已补部分
+结构的旧库覆盖。主机 SQL 样例证明语句或分支逻辑，静态门禁提示风险，原生设备证据另作绑定。
 
 **SecurityLevel 选择指南**：
 

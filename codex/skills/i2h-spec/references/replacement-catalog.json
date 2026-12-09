@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "weather-service": {
+    "component": "天气数据服务与展示组件",
+    "reason": "WeatherKit 的 Swift SDK 不能直接用作 ArkTS 实现，需要确认天气数据来源和目标侧接入方案。界面仍按源规格实现。",
+    "recommended_option_id": "apple-weatherkit-rest",
+    "recommendation_reason": "保留原 WeatherKit 数据语义有利于对照；须先确认 Apple REST 授权、服务端令牌能力和实际地区覆盖。推荐不等于已选择。",
+    "options": [
+      {
+        "id": "apple-weatherkit-rest",
+        "name": "Apple WeatherKit REST API",
+        "approach": "ArkUI 展示层 + 自有服务端调用 WeatherKit REST API；不将 Swift SDK 或私钥打入鸿蒙包。",
+        "applicability": "conditional",
+        "conditions": "开发者确认 WeatherKit 授权、REST 鉴权及服务端能力；核对目标地区、数据集、归属标识和使用条款。",
+        "tradeoffs": "可沿用 Apple 天气数据语义；增加服务端令牌管理与接口适配，数据覆盖以官方当前文档及实测为准。",
+        "cost_and_license": "开发者确认官方当前调用额度、费用及归属展示要求，不承诺免费或固定价格。",
+        "references": ["https://developer.apple.com/weatherkit/", "https://developer.apple.com/documentation/weatherkitrestapi"]
+      },
+      {
+        "id": "qweather-http",
+        "name": "和风天气 API",
+        "approach": "ArkUI 展示层 + 和风天气 HTTP API，按项目安全约束配置服务端代理和鉴权。",
+        "applicability": "conditional",
+        "conditions": "核对所需地区、预报/实况/预警字段、请求权限、网络连通性、套餐及使用条款。",
+        "tradeoffs": "独立于 Apple SDK；需映射字段、天气编码、单位、时区、错误码与缓存策略，并验证源业务语义。",
+        "cost_and_license": "以和风天气当前套餐、调用计费和许可为准，由开发者确认。",
+        "references": ["https://dev.qweather.com/docs/"]
+      },
+      {
+        "id": "seniverse-http",
+        "name": "心知天气 API",
+        "approach": "ArkUI 展示层 + 心知天气 HTTP API，按项目安全约束配置服务端代理和鉴权。",
+        "applicability": "conditional",
+        "conditions": "核对所需地区、实况/预报/生活指数等接口权限、网络连通性、套餐及使用条款。",
+        "tradeoffs": "可选独立天气服务；需验证数据集覆盖、天气编码、单位、时区和原功能差异。",
+        "cost_and_license": "以心知天气当前套餐、调用限制和许可为准，由开发者确认。",
+        "references": ["https://docs.seniverse.com/"]
+      }
+    ]
+  }
+}

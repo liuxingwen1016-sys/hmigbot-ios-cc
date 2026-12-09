@@ -3,6 +3,66 @@
 
 # 编译修复流程细节
 
+## 宿主编译检查点
+
+在真实入口已经接线且本批代码写入结束时运行。复用现有目标项目构建命令及依赖缓存，输出原始日志和聚合诊断。首次编译会按指定路径创建日志目录。
+
+在复制或隔离工程中，先核对配置与实际命令选中的 wrapper、工作目录及其设置的 `HVIGOR_USER_HOME`。脚本字节相同仍可能因所在目录不同而使用另一工程的缓存。发现配置误指旧工程时，改用当前工程已有的预期 wrapper，并记录路径及环境变化；合法的共享 SDK 启动器不因此被禁止。版本探测只证明启动器和环境，不能替代真实编译、验签或安装回执。
+
+```bash
+python3 .agents/skills/i2h-execute/scripts/host_build_checkpoint.py \
+  --project-root . --log spec/execution/host-build.log \
+  --out spec/execution/host-build.json -- ./hvigorw assembleHap --mode module
+```
+
+退出 0 表示 Hvigor 成功且前后生产源码摘要一致，1 表示编译或签名失败，2 表示宿主访问、工具或结果不确定。源摘要变动时，以无并发写入的同一快照重跑。宿主交接日志需要绑定输入摘要。此命令只输出诊断，正式构建验收和迁移账本沿用原有入口。
+
+当 模型沙箱无法访问 OHPM 或宿主 SDK，宿主完成这个检查点后，把本批回执路径交回正在执行的作者。接收方只读复算，无需另起一次编译。
+
+```bash
+python3 .agents/skills/i2h-execute/scripts/host_build_checkpoint.py \
+  --project-root . --check-build spec/execution/host-build.json
+```
+
+复算核对编译前后的生产源码摘要、当前源码和原始日志，并重算状态和编译错误。状态与退出码沿用 0/1/2。ArkTS 错误定位与 API 兼容警告显示项目内文件、行、列。编译 PASS 也可能带兼容警告，例如当前运行下限低于某项 ArkUI API 的声明版本。发现此类警告时按目标设备能力检查守卫或兼容实现。旧回执的日志仍可复算，源码变动时重新请求宿主构建。
+
+### 在同一迁移会话取回宿主构建
+
+在开发者信任的工程目录，由宿主终端用已安装工具启动服务。构建命令由宿主选择。服务会运行工程的构建脚本和依赖，工程的构建控制文件或局部启动器变动时，需要宿主检查后重启服务。保持此终端运行直到本次执行完成。
+
+```bash
+python3 .agents/skills/i2h-execute/scripts/host_build_checkpoint.py \
+  --project-root . --serve-builds --timeout 120 -- ./hvigorw assembleHap --mode module
+```
+
+在首次应用入口接线、共享构件改变或迁移会话受限无法本地编译时，调用客户端并保持当前阶段。Shell 调用的超时应长于客户端等待时限。为较慢的项目同时留足服务端构建时间。
+
+```bash
+python3 .agents/skills/i2h-execute/scripts/host_build_checkpoint.py \
+  --project-root . --request-build --timeout 90
+```
+
+请求只携带唯一 ID 和源码摘要。服务端只执行启动时确定的命令，原始日志和回执在 `spec/execution/host-build-exchange/results`。客户端重放匹配的当前源码与原始日志，退出 0 表示编译成功，1 表示实际编译失败，2 表示等待、源码或环境阻断。修复后用新请求重跑。沙箱可将结果目录设为迁移会话只读，同时让请求目录可写。未启动宿主服务的项目继续用上面的直接检查点。该交接提供编译反馈，后续签名、安装与设备门禁继续走原入口。
+
+需要把签名包与现有 Stage 1 / Verify 设备取证接线时，在已授权宿主执行以下命令。构建命令应产出或更新所选 HAP，SDK 验签和设备安装成功后才发布交接。
+
+```bash
+python3 .agents/skills/i2h-execute/scripts/host_build_checkpoint.py \
+  --project-root . --log spec/execution/host-build.log --out spec/execution/host-build.json \
+  --scope spec/execution/stage1-visual/scope.json --signed-hap "$HAP_PATH" \
+  --java "$JAVA_BIN" --sign-tool "$HAP_SIGN_TOOL_JAR" \
+  --hdc "$HDC_BIN" --device "$APPROVED_DEVICE" --bundle "$APPROVED_BUNDLE" \
+  -- ./hvigorw assembleHap --mode module
+```
+
+若 HDC 安装失败，宿主工具写出对应运行下的 `install-failure.json` 并返回诊断及原始日志引用。识别到权限拒绝时保留原始错误码和权限名，设备不可达单独标记。只有 HDC 明确确认安装且应用身份复核通过才发布成功交接。
+
+如果增量构建成功但完全沿用了已有签名文件，宿主工具会对项目构建目录内选定的 HAP 做一次定向重建。临时备份放在 `spec/execution`，构建命令清理构建目录后重建失败时仍能恢复选定 HAP，并保留重建失败的原始日志。只有新输出通过 SDK 验签、设备安装和身份核验后才发布回执。
+
+`spec/verify/host-installation.json` 索引正式 Stage 1 可消费的 build/install 证据，绑定当前生产源码、范围、签名 HAP、设备和已确认的应用版本。原始日志与阶段正式输入均受摘要保护。设备测试执行者继续使用相应的原生到态、视觉、单测及行为契约。宿主回执本身不代表上述测试通过，生产 App 身份仍由 CHECK-2 校验。可在无设备权限的会话执行 `--project-root . --check-installation` 复算。
+
+生产源码摘要排除 HarmonyOS 模块的 `src/ohosTest` 和 `src/test` 测试源集。测试伴随包按 CHECK-4/5 的证据单独绑定。升级后，旧摘要若包含上述测试源，原回执会继续报 stale。按当前生产源码重新生成范围并重新编译、安装和归档。
+
 body 只留四句：派发 Codex 子代理 `hmos-builder`（定义于 `.codex/agents/hmos-builder.toml`；最多 20 轮）→ agent 返回结构化报告（PASS/FAIL）→ PASS 后主线程按 trigger 白名单回填 placeholder → FAIL 时调 arkts-knowledge-verifier 升级诊断。完整流程图与 trigger 6 类判定在此。
 
 ```

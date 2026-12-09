@@ -18,6 +18,8 @@
 
 **强约束**：`complexity=high` 或 `very_complex` 的功能**必须**填写此 YAML。
 
+`primary_files` 列出相对于 `i2h-init` 已确认的 iOS 源目录的文件路径。Plan 按此列表绑定和校验源码文件。
+
 ```yaml
 ios_source_anchors:
   primary_files:
@@ -165,7 +167,7 @@ export class BeanStore {
   
   async init(context: Context) {
     const config = {
-      name: 'CuikeDB.db',
+      name: 'DemoAppDB.db',
       securityLevel: relationalStore.SecurityLevel.S1
     }
     this.rdbStore = await relationalStore.getRdbStore(context, config)
@@ -374,7 +376,7 @@ BeanLibraryView (page_0002):
 
 - [ ] F001-AC02 数据库文件创建在正确位置
       `源:ModelContainer(schema) → 标:getRdbStore(context, config)`
-      `判:data | 数据库文件存在于 files/cuike.db`
+      `判:data | 数据库文件存在于 files/demoapp.db`
       `真:App/Data/BrewStore.swift:48`
 
 ### CRUD - 创建

@@ -2,11 +2,9 @@
 name: i2h-init-zh
 description: 初始化 iOS → 鸿蒙迁移项目。确认路径和设置。
 ---
-## 调用参数与工具边界（原 Claude Code frontmatter 迁移）
+## 调用约定（原 Claude Code frontmatter 迁移）
 
-> 下列参数格式与操作边界由已移除的 frontmatter 字段迁移而来，在此以 body 指引形式保留、作为行为约束遵守。
-
-- **允许的操作类型**（作为行为约束遵守、非硬性权限）：执行 shell、读取文件、编辑文件、写文件。
+- **流程使用的操作**：执行 shell、读取文件、编辑文件、写文件。权限与审批遵循当前 Codex 会话。
 
 ## 目标
 
@@ -133,6 +131,8 @@ test -f "<harmonyos>/oh-package.json5"
 
 ## 4. 统一展示探测结果，一次性确认
 
+如果开发者明确提供了不同的鸿蒙包名，把原样包名列入本次确认。重新初始化同一目标工程时，沿用此前已确认的 `target_bundle_id`，开发者可以在本次确认中更换该值。默认使用解析后的 iOS 包名。
+
 生成完整的探测报告：
 
 ```
@@ -141,7 +141,7 @@ test -f "<harmonyos>/oh-package.json5"
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 iOS 项目
-  路径: /Users/xxx/cuike-ios
+  路径: /Users/xxx/demo-ios
   状态: ✅ 检测到 Xcode 项目
   
 鸿蒙项目
@@ -149,7 +149,7 @@ iOS 项目
   状态: ✅ 检测到鸿蒙项目
 
 应用名称
-  检测到: Cuike
+  检测到: DemoApp
   来源: Info.plist
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -222,7 +222,7 @@ hdc
 对每个选中的项目，逐个询问新值：
 
 ```
-ios 当前值: /Users/xxx/cuike-ios
+ios 当前值: /Users/xxx/demo-ios
 新值 (或 keep 保持不变): <用户输入>
 ```
 
@@ -257,15 +257,17 @@ ios 当前值: /Users/xxx/cuike-ios
 }
 ```
 
+开发者明确批准不同的鸿蒙包名后，在同一对象中写入 `target_bundle_id`，值为其已确认的包名。身份预检保留解析后的 iOS 源包名。
+
 ## 6. 最终报告
 
 ```
 ✅ 配置已确认并保存
 
 配置摘要:
-  iOS 项目: /Users/xxx/cuike-ios
+  iOS 项目: /Users/xxx/demo-ios
   鸿蒙项目: .
-  应用名称: Cuike
+  应用名称: DemoApp
   
 工具状态:
   iOS: ✅ Xcode + xcrun + simctl
@@ -281,3 +283,11 @@ ios 当前值: /Users/xxx/cuike-ios
 ⚠️  hdc 未设置，真机验证功能将不可用。
    可以稍后运行 $i2h-init 重新配置。
 ```
+
+### 源包名优先（source-ios-v1）
+
+新初始化配置写入 `"bundle_identity_policy": "source-ios-v1"`。确认路径后运行 `.migbot/bin/i2h bundle-identity prepare --project-root .`，在摘要中同时展示 iOS 主应用 Bundle ID、来源 target/configuration、期望鸿蒙包名和任何显式例外。优先原样使用主应用的源 ID；不要从现有 `AppScope/app.json5`、模板或签名 Profile 推导 `target_bundle_id`。仅开发者明确指定不同 ID 时保留该已确认例外。
+
+唯一主应用自动解析，包括 `GENERATE_INFOPLIST_FILE`；多个 application target 或 Debug/Release ID 不同时，退出当前自动尝试并等待选择，再用 `--xcode-project App.xcodeproj --target App --configuration Release` 重做 prepare。未知变量、条件身份或跨平台格式不兼容保留 BLOCKED，不猜名、不自动改大小写/替换连字符。必要时按正常 Init 确认设置例外。证据写入 `spec/.i2h/bundle-identity.json`。
+
+升级安装保留旧配置原字节。已批准项目不静默改名，改身份须经过现有 Spec/Plan 增量流程；旧批准按原协议重放。

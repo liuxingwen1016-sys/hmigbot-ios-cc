@@ -212,11 +212,11 @@ metadata:
 1. **结构对比**
    ```bash
    # 对比目录结构
-   ls -la ~/DevEcoStudioProjects/Cuike02/spec/
+   ls -la ~/DevEcoStudioProjects/DemoHarmony/spec/
    ls -la ~/DevEcoStudioProjects/JetSnackHarmony/spec/
    
    # 识别缺失文件
-   diff <(find Cuike02/spec -type f | sort) \
+   diff <(find DemoHarmony/spec -type f | sort) \
         <(find JetSnackHarmony/spec -type f | sort)
    ```
 
@@ -226,11 +226,11 @@ metadata:
    
    ```bash
    # 对比文件大小
-   wc -l Cuike02/spec/baseline/features/*.md
+   wc -l DemoHarmony/spec/baseline/features/*.md
    wc -l JetSnackHarmony/spec/baseline/features/*.md
    
    # 对比字段完整性
-   Read Cuike02/spec/baseline/features/feat_001*.md
+   Read DemoHarmony/spec/baseline/features/feat_001*.md
    Read JetSnackHarmony/spec/baseline/features/F001*.md
    ```
 
@@ -571,7 +571,7 @@ diff <(ls a2h-*/templates/) <(ls i2h-*/templates/)
    ```bash
    # 对比 a2h-plan 和 i2h-plan 的产物
    ls JetSnackHarmony/spec/baseline/plans/
-   ls Cuike02/spec/baseline/plans/
+   ls DemoHarmony/spec/baseline/plans/
    ```
 
 2. **识别差异**

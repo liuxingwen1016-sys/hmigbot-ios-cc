@@ -281,7 +281,7 @@ App 的 Entitlements。
   "api_related_constants": {},
   "hardcoded_urls": [
     {
-      "url": "cuike://app/recipe/detail",
+      "url": "demoapp://app/recipe/detail",
       "location": "App/DeepLink/Router.swift:15",
       "context": "Deep link demonstration",
       "usage": "navigation_example"

@@ -1,6 +1,6 @@
 ---
 name: toolkit-fact-indexer
-description: 纯确定性地把 harmony-migration-toolkit 产物加工成一份扁平的「Android 端事实树」`spec/toolkit-fact-tree.json`。tree 含 pages / fragments / dialogs / components 的列表 + 组件父子关系 + 页面间流转 + 行为锚点。**业务 purpose / description 不在本 skill 范围内**——由下游 `app-relationship-tree` 跑 LLM 读源码补。本 skill 零 LLM、~20s 跑完。`a2h-spec` 直接消费此 tree（用 navigation + components 结构事实），`app-relationship-tree` 作为主输入再补语义。当用户说"用 toolkit 产物生成事实索引"、"基于 harmony-migration-toolkit 产关系索引"、"fact-index"、"toolkit-fact-tree"、"toolkit 转关系树"时触发。
+description: 从 harmony-migration-toolkit 产物生成确定性的 Android 事实索引 toolkit-fact-tree.json，包含页面、弹窗、组件及导航关系。用于 fact-index、toolkit 产关系树，供 a2h-spec 和关系树分析消费。
 metadata:
   tags:
   - analysis

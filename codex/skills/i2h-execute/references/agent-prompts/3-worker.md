@@ -76,69 +76,16 @@ export class BeanRecord {
 
 ### Base-2: Database (数据库)
 
-**任务**: 实现关系型数据库封装
+**任务**：实现或复用项目的关系型数据库 owner。先读 Base-2 计划、共享规格及 Spec 的持久化事实。沿用
+[Store 打开、迁移与发布](../../../arkts-data-layer/references/rdbstore-dao-patterns.md) 中的单一 owner、共享 opening、
+过渡句柄和成功发布 ready。为本项目保留已有 DAO 方法名及生产 Context 来源。
 
-**使用 HarmonyOS RDB**:
-
-```typescript
-// entry/src/main/ets/database/DatabaseManager.ets
-import { relationalStore } from '@kit.ArkData';
-
-export class DatabaseManager {
-  private store: relationalStore.RdbStore | null = null;
-
-  async init(context: Context): Promise<void> {
-    const config: relationalStore.StoreConfig = {
-      name: 'app.db',
-      securityLevel: relationalStore.SecurityLevel.S1
-    };
-
-    this.store = await relationalStore.getRdbStore(context, config);
-
-    // 创建表
-    await this.createTables();
-  }
-
-  private async createTables(): Promise<void> {
-    const sql = `
-      CREATE TABLE IF NOT EXISTS beans (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        created_at INTEGER NOT NULL
-      )
-    `;
-    await this.store?.executeSql(sql);
-  }
-
-  async insertBean(bean: BeanRecord): Promise<void> {
-    const valueBucket: relationalStore.ValuesBucket = {
-      'id': bean.id,
-      'name': bean.name,
-      'created_at': bean.createdAt.getTime()
-    };
-    await this.store?.insert('beans', valueBucket);
-  }
-
-  async queryBeans(): Promise<BeanRecord[]> {
-    const predicates = new relationalStore.RdbPredicates('beans');
-    const resultSet = await this.store?.query(predicates, ['id', 'name', 'created_at']);
-
-    const beans: BeanRecord[] = [];
-    if (resultSet) {
-      while (resultSet.goToNextRow()) {
-        const bean = new BeanRecord();
-        bean.id = resultSet.getString(resultSet.getColumnIndex('id'));
-        bean.name = resultSet.getString(resultSet.getColumnIndex('name'));
-        bean.createdAt = new Date(resultSet.getLong(resultSet.getColumnIndex('created_at')));
-        beans.push(bean);
-      }
-      resultSet.close();
-    }
-
-    return beans;
-  }
-}
-```
+- 说明复用、兼容或新增仓储，绑定库路径、Context 作用域、目标 SDK、升级起始版本和受影响表。
+- 按表记录字段类型与编码、稳定键、默认值、空值、关系、删除与回填冲突的策略。源 schema 来源与目标 SQL 分别记录。
+- 依次执行已提交结构探测与幂等 DDL、数据事务、约束和索引核对、最终版本写入，然后发布 ready。结构变更和依赖该结构的读探测分别执行。始终关闭 ResultSet。
+- 校验首装、旧库、已补部分列的旧库和中断后复跑。通用 count 使用 `rowCount` 或 `COUNT(*)`，按实际表名约束，避免固定投影 `id`。
+- 只有版本历史明确没有旧安装时，才在原获批 UI delivery 的 `database_migration.stores` 按 `owner_file`、`tables`、`mode: clean_install_only`、`reason` 记录范围。其他旧库按迁移要求校验。源码注释和版本写入只作说明。
+- 报告当前能证实的步序和输入，区分静态检查、主机模拟和真实旧库复验。设备回执仍按现有签名包、源码与设备身份绑定。
 
 ### Base-3: Network (网络请求)
 
@@ -360,10 +307,7 @@ export struct EmptyView {
 
 **Base-7 不是 worker 任务**，而是主线程在所有 Base 完成后调用的编译验证：
 
-```bash
-# 主线程调用
-# Codex skill call: `$hmos-builder`（读取 `.agents/skills/hmos-builder/SKILL.md` 并按其执行），参数：`--caller i2h-execute --stage-hint stage-2-base-7 --round 1`
-```
+主线程派发 `hmos-builder` 角色，传入 `CALLER=i2h-execute`、`STAGE_HINT=stage-2-base-7`、`ROUND=1` 和当前工程根目录。
 
 
 ## 执行步骤
@@ -412,6 +356,14 @@ Read: <ios_project>/Models/User.swift
 - Date → Date
 
 ## 占位符
+
+迁移定时通知时使用经过目标 SDK 和权限验证的系统调度。`NotificationRequest.deliveryTime` 是系统生成的发送时间，未来截止时间用后台代理提醒等实际调度能力。保存调度标识，用于幂等重入和取消。
+
+配方编辑的粉量、粉水比和水温必须立即更新页面读数、总水量及注水说明。`@Local` 绑定普通 `RecipeValues` 时，每次操作替换整个值。采用 `@ObservedV2` 时，对实际变更字段使用 `@Trace`，并实测交互后的派生值。
+
+品鉴星级、口味维度、标签和笔记也遵循同一状态更新规则。保存返回时从同一持久层 revision 刷新列表和汇总。立即可见与冷启动读回是两个独立验收点。
+
+解码 HAP 内 rawfile 图片时使用完整 `RawFileDescriptor` 或原始图片字节。`.fd` 单独传入会丢掉资源区间。分别报告取资源、解码和 OCR 失败。
 - 无
 
 ## 依赖

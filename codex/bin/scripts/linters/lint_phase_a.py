@@ -6,56 +6,37 @@
 from __future__ import annotations
 
 import os
-import json
 import sys
 from pathlib import Path
 
 # 添加 findings 模块到路径
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "findings"))
 from i2h_findings import make, replace_section
+from project_structure import project_structure_path, read_project_structure
 
 
 def lint_phase_a(project_root: str) -> list[dict]:
     """验证 Phase A 产出"""
     findings = []
 
-    # 检查 project-info.json
-    project_info = os.path.join(project_root, "spec/.i2h/project-info.json")
-    if not os.path.exists(project_info):
+    project_info = project_structure_path(project_root)
+    if project_info is None:
         findings.append(make(
             "IOS.MISSING_REQUIRED_FILE",
             "spec",
-            "project-info.json",
+            "project-skeleton.json",
             "Phase A 未生成项目信息文件",
             fix_hint="重新运行 Phase A Step A1"
         ))
     else:
-        # 验证内容
         try:
-            with open(project_info) as f:
-                data = json.load(f)
-
-            if "swift_files" not in data:
-                findings.append(make(
-                    "IOS.INVALID_PROJECT_STRUCTURE",
-                    "spec",
-                    "project-info.json",
-                    "缺少 swift_files 字段"
-                ))
-
-            if "swiftui_views" not in data:
-                findings.append(make(
-                    "IOS.INVALID_PROJECT_STRUCTURE",
-                    "spec",
-                    "project-info.json",
-                    "缺少 swiftui_views 字段"
-                ))
-        except json.JSONDecodeError:
+            read_project_structure(project_info)
+        except (OSError, ValueError) as exc:
             findings.append(make(
                 "IOS.INVALID_PROJECT_STRUCTURE",
                 "spec",
-                "project-info.json",
-                "文件格式无效"
+                project_info.name,
+                f"无法读取项目信息 {exc}"
             ))
 
     # 检查 views/ 目录

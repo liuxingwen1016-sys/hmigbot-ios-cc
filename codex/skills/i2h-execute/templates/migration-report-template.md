@@ -3,7 +3,7 @@
 **项目**: ${PROJECT_NAME}  
 **执行时间**: ${EXECUTION_DATE}  
 **总耗时**: ${TOTAL_DURATION}  
-**执行人**: 模型 Opus 5.5
+**执行人**: Codex
 
 ---
 
@@ -254,7 +254,7 @@ ${RECOMMENDATIONS}
 
 ## 📚 相关文档
 
-- 执行计划: spec/baseline/plans/execution-plan.md
+- UI 计划和功能计划分别位于 `spec/baseline/plans/ui-plan.md` 和 `spec/baseline/plans/feature-plan.md`
 - Stage Briefs: spec/execution/briefs/
 - 修复日志: spec/execution/build-logs/
 - Writeback Manifests: spec/execution/writeback/
@@ -280,6 +280,6 @@ ${IMPROVEMENTS}
 
 **生成时间**: ${REPORT_GENERATION_TIME}  
 **工具版本**: i2h-execute v2.0  
-**执行人**: 模型 Opus 5.5
+**执行人**: Codex
 
-Co-Authored-By: 模型 Opus 5.5 <noreply@anthropic.com>
+

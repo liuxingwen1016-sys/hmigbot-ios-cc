@@ -9,7 +9,7 @@
 
 - **Page ID**: `{page_NNNN}` — 页面唯一标识符，格式：page_0001, page_0002, ...
 - **iOS 类名**: `{ClassName}` — SwiftUI View 或 UIKit ViewController 名称
-- **文件路径**: `{相对于 iOS 项目根的路径}` — 如 `Cuike/Views/HomeView.swift`
+- **文件路径**: `{相对于 iOS 项目根的路径}` — 如 `DemoApp/Views/HomeView.swift`
 - **类型**: `SwiftUI View` | `UIKit ViewController`
 - **复杂度**: `simple` | `medium` | `complex` | `very_complex`
 - **行数**: `{实际代码行数}`
@@ -21,10 +21,10 @@
 
 ```yaml
 ios_source_anchors:
-  primary_file: "Cuike/Views/HomeView.swift"
+  primary_file: "DemoApp/Views/HomeView.swift"
   related_files:
-    - "Cuike/Models/Bean.swift"
-    - "Cuike/Services/BeanStore.swift"
+    - "DemoApp/Models/Bean.swift"
+    - "DemoApp/Services/BeanStore.swift"
   key_symbols:
     - "HomeView.body"
     - "BeanStore.fetchBeans()"
@@ -39,7 +39,7 @@ ios_source_anchors:
 
 ## 页面结构
 
-**强约束**：本段非空行必须 ≥ 5 行，不得用 "TODO" 或 "待补充" 占位。
+当前作者清单选用版本 2 时，本页须有且只有一个 `ios-page-contract` JSON 代码块。按当前作者清单的 `page_contract_input` 填写，详见 [结构化页面合同](../references/spec-authoring.md#结构化页面合同)。这里的图表用于阅读，页面合同提供供 Plan 和 Execute 使用的具体节点、布局、状态和事件。
 
 ### 主容器
 
@@ -76,36 +76,7 @@ VStack
 
 ## 状态管理
 
-### 状态变量
-
-列出所有状态变量及其映射：
-
-| iOS 变量 | 类型 | 包装器 | HarmonyOS 映射 | 说明 |
-|---------|------|--------|---------------|------|
-| `beanStore` | `BeanStore` | `@ObservedObject` | `@ObjectLink` | 咖啡豆数据存储 |
-| `showingAddSheet` | `Bool` | `@State` | `@State` | 控制添加表单显示 |
-| `selectedBean` | `Bean?` | `@State` | `@State` | 当前选中的咖啡豆 |
-
-### 数据流
-
-描述数据流向：
-
-```
-父组件 (App)
-  ↓ @EnvironmentObject
-HomeView (@ObservedObject beanStore)
-  ↓ 传递
-BeanCard (@Binding bean)
-```
-
-**HarmonyOS 映射**：
-```
-父组件
-  ↓ @Provide
-HomeView (@Consume beanStore)
-  ↓ @Link
-BeanCard (@Link bean)
-```
+从实际源码登记每个状态的类型、初值依据、创建和销毁时机、真实定义者、读者与写者。绑定到父组件或环境的状态须描述向真值写回的路径。目标端分别填写公开属性和类型，由 Plan 按既有 ArkUI V1/V2 模型确定提供、订阅与回写方式。静态且无状态的页面记录依据即可。
 
 ## 交互行为
 
@@ -122,7 +93,7 @@ BeanCard (@Link bean)
 
 | 触发 | 动作 | iOS 代码片段 | HarmonyOS 实现 |
 |------|------|------------|---------------|
-| 点击添加按钮 | 打开添加表单 | `.sheet(isPresented: $showingAddSheet)` | `.bindSheet($showingAddSheet)` |
+| 点击添加按钮 | 打开添加表单 | `.sheet(isPresented: $showingAddSheet)` | 由真实宿主呈现，保存和取消都回写源触发状态 |
 | 滑动删除 | 删除咖啡豆 | `.onDelete { beanStore.delete(...) }` | `.swipeAction() { ... }` |
 
 ### 生命周期
@@ -131,9 +102,8 @@ iOS 和 HarmonyOS 生命周期映射：
 
 | iOS | HarmonyOS | 用途 |
 |-----|-----------|------|
-| `.onAppear { ... }` | `onPageShow()` | 页面显示时加载数据 |
-| `.onDisappear { ... }` | `onPageHide()` | 页面隐藏时保存状态 |
-| `.task { ... }` | `aboutToAppear() { ... }` | 异步任务初始化 |
+| `.onAppear { ... }` 或 `.onDisappear { ... }` | 按宿主可见性与组件生命周期选择 | 说明首次挂载、复用及返回是否触发 |
+| `.task(id:) { ... }` | 按可见性与标识变化启动或取消目标任务 | 记录重启时机、取消和迟到结果处理 |
 
 ## 转换策略
 
@@ -244,3 +214,5 @@ iOS 和 HarmonyOS 生命周期映射：
 3. **ios_source_anchors**：复杂页面（complex/very_complex）必须填写完整的 YAML
 4. **验证路径**：所有文件路径必须在写入前验证存在
 5. **下游强约束**：此 spec 是 i2h-plan 和 i2h-execute 的输入，缺失关键字段会导致下游失败
+
+Objective-C／Objective-C++ 页面沿用上述页面合同。作者清单提供可引用的 .m／.mm 实现区间、拥有该类的头文件、关联 Storyboard／XIB 及精确区间。用 IBOutlet、IBAction、布局约束、生命周期和 delegate 的实际证据填写；在场景对象自身的范围内引用组件。静态声明对应候选组件，运行态原图和树确认实际挂载、样式与状态。编译条件和动态布局无法从源码确定时，记录待证线索。

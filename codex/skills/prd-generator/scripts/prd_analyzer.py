@@ -160,8 +160,7 @@ class PRDAnalyzer:
             self.prd.date = date_match.group(1).strip()
 
         # 提取文档状态
-        status_match = re.search(r'\|\s*文档状态\s*\|\s*([^
-|]+)', content)
+        status_match = re.search(r'\|\s*文档状态\s*\|\s*([^\n|]+)', content)
         if status_match:
             self.prd.status = status_match.group(1).strip()
 
@@ -171,17 +170,14 @@ class PRDAnalyzer:
 
         # 查找KEP表格
         kep_section = re.search(
-            r'###?\s*关键体验路径.*?
-((?:\|.*?
-)+)',
+            r'###?\s*关键体验路径.*?\n((?:\|.*?\n)+)',
             content,
             re.DOTALL
         )
 
         if kep_section:
             table_text = kep_section.group(1)
-            lines = [line.strip() for line in table_text.split('
-') if line.strip().startswith('|')]
+            lines = [line.strip() for line in table_text.split('\n') if line.strip().startswith('|')]
 
             # 跳过表头
             if len(lines) > 2:
@@ -205,17 +201,14 @@ class PRDAnalyzer:
 
         # 查找KEI表格
         kei_section = re.search(
-            r'###?\s*关键体验指标.*?
-((?:\|.*?
-)+)',
+            r'###?\s*关键体验指标.*?\n((?:\|.*?\n)+)',
             content,
             re.DOTALL
         )
 
         if kei_section:
             table_text = kei_section.group(1)
-            lines = [line.strip() for line in table_text.split('
-') if line.strip().startswith('|')]
+            lines = [line.strip() for line in table_text.split('\n') if line.strip().startswith('|')]
 
             # 跳过表头
             if len(lines) > 2:
@@ -240,17 +233,14 @@ class PRDAnalyzer:
 
         # 查找公共需求表格
         pub_req_section = re.search(
-            r'##?\s*公共需求/能力交互影响分析.*?整体分析.*?
-((?:\|.*?
-)+)',
+            r'##?\s*公共需求/能力交互影响分析.*?整体分析.*?\n((?:\|.*?\n)+)',
             content,
             re.DOTALL
         )
 
         if pub_req_section:
             table_text = pub_req_section.group(1)
-            lines = [line.strip() for line in table_text.split('
-') if line.strip().startswith('|')]
+            lines = [line.strip() for line in table_text.split('\n') if line.strip().startswith('|')]
 
             if len(lines) > 2:
                 for line in lines[2:]:

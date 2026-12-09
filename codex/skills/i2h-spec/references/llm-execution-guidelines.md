@@ -1,3 +1,5 @@
+> 替换组件选型须遵循 [component-selection.md](component-selection.md)：2–3个方案与明确开发者选择；无人值守不自选，已有同应用明确选择可复用。下列自动策略只用于普通 findings。
+
 <!-- when: LLM 开始执行 i2h-spec 任务时加载 -->
 <!-- topics: LLM 行为规范、分析深度、决策标准、输出质量 -->
 

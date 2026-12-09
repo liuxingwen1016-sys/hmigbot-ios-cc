@@ -1,0 +1,14 @@
+// Single native capability. Styles are projected from the approved source contract.
+@ComponentV2
+export struct __SYMBOL__ {
+  @Require @Param value: string
+  @Require @Param placeholder: string
+  @Require @Param isEnabled: boolean
+  @Event onValueChange: (value: string) => void = () => {}
+  build() {
+    TextArea({ text: this.value, placeholder: this.placeholder })
+__STYLES__
+      .enabled(this.isEnabled)
+      .onChange((value: string) => this.onValueChange(value))
+  }
+}

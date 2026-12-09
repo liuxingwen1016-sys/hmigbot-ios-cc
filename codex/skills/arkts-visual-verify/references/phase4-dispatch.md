@@ -245,7 +245,7 @@ scenario: {sc}, device: {device}
             b_gaps         = b_result["gaps"],   # 新增字段：A 必须按 gaps 列表补
             retry_reason   = "B 审核发现以下契约-交付漏对齐项，必须补齐",
         )
-        spawn_agent(agent_type= "general-purpose", description=f"A retry {batch_id}", prompt=retry_prompt)
+        spawn_agent(agent_type= "default", description=f"A retry {batch_id}", prompt=retry_prompt)
         # A 补完后再读 manifest，进下一次 B（最多 2 次）
         manifest = read_json(manifest_path)
         b_attempt += 1
@@ -534,7 +534,7 @@ b_result = json.loads(extract_last_json(result.message))
 if b_result["result"] == "FAIL":
     # 回 A 补漏
     retry_prompt = read_file(fill_batch_prompt(batch_id, N, config, b_gaps=b_result["gaps"]).out)   # 同一渲染器，--b-gaps 注入 → 任务收窄为补 gaps
-    spawn_agent(agent_type= "general-purpose", prompt=retry_prompt)
+    spawn_agent(agent_type= "default", prompt=retry_prompt)
     # 再 B（最多 2 轮）
 elif b_result["result"] == "TIMEOUT":
     log_warning(f"B timeout on {batch_id}, 仍走 mark_batch_done 但记 alert")

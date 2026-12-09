@@ -138,6 +138,26 @@ Understand:
 - Action handlers → `onClick` callbacks
 - Navigation → Router calls
 
+Before changing layout in response to a relationship report, cross-check the
+frozen source, both state images and their native trees. A node marked visible
+can remain in the tree beneath a native sheet or modal. A target-only cover
+proof does not establish that the corresponding source control is also in the
+background, or that a foreground control is present. Keep duplicate-label and
+unknown-layer matches unresolved until their actual contexts are established.
+
+XCUI StaticText may inherit a full Cell or section-row allocation while ArkUI
+Text has a shorter allocation; neither box necessarily measures visible glyphs.
+A full-row box centered in the viewport does not prove centered text. Do not
+turn its reported center delta into a production offset. Derive alignment and
+container behavior from the source, then verify the rendered result. Preserve
+raw findings and failed states; geometry interpretation is not a pass waiver.
+
+When SwiftUI Form/Section rows or TextField placeholders use system defaults,
+preserve their theme semantics with native target defaults or the appropriate
+system resources. Do not silently substitute an app-specific card or muted-text
+token. Verify light/dark themes and font scaling on the actual signed candidate;
+compilation or a source-only correction does not prove visual equivalence.
+
 **Step 1.4: Scan iOS source (if available)**
 
 If `ios_source_dir` provided, use `ios_source_anchors` to read:
@@ -169,7 +189,10 @@ Decide:
 
 **Step 2.1: Read mapping rules**
 
-Load `{references_dir}/swiftui-to-arkui-mapping.json`:
+For a dispatched unit, read `migration_review` in the packet and use the target
+SDK and approved plan to resolve lifecycle, state, navigation and layout. Use the
+[semantic mapping reference](../skills/i2h-spec/references/ios-to-arkui-semantic-mapping.md)
+for source semantics and the following component examples as initial candidates:
 
 ```json
 {
@@ -432,7 +455,7 @@ List({ space: 8 }) {
 
 **Step 3.3.3: Navigation**
 
-UIViewController segue:
+For a source segue verified as a push in the approved Navigation host:
 
 ```swift
 performSegue(withIdentifier: "showDetail", sender: self)
@@ -441,9 +464,9 @@ performSegue(withIdentifier: "showDetail", sender: self)
 →
 
 ```typescript
-router.pushUrl({
-  url: 'pages/DetailPage',
-  params: { id: this.selectedId }
+this.pathStack.pushPath({
+  name: 'DetailPage',
+  param: { id: this.selectedId }
 })
 ```
 
@@ -479,6 +502,39 @@ iOS → ArkUI mapping:
 | `@ObservedObject` | `@ObjectLink` | Subscribe to changes |
 | `@EnvironmentObject` | `@Provide` + `@Consume` | Dependency injection |
 | `var` (UIViewController property) | `@State` | Local state |
+
+When a SwiftData record becomes a plain ArkTS snapshot and writes replace its owning
+`@Trace` collection, each refreshing UI closure must read the current record.
+In a `@ComponentV2` view, a no-argument `@Builder` can call the existing record
+lookup inside its displayed values and event handlers. A lookup used only in an
+outer `if` can keep the same branch while inner closures retain an earlier object.
+If a successful commit can remove the current record or pending session, guard
+the lookup inside each refreshing expression as well. Child updates can run
+before the outer branch detaches; an earlier outer guard does not justify a
+non-null assertion in those updates. Guard child parameters derived from the
+same nullable owner too, without inventing default records or retaining an old
+session. Verify save and delete transitions while the original page is mounted.
+Verify an open detail after editing and saving, including its text and actions
+such as sharing, before navigating away. Use the actual generated ArkTS callbacks
+and native device results to check that the updated record reaches those views.
+
+When synchronous iOS model setup becomes asynchronous ArkData startup, model
+loading, ready and error transitions explicitly. Services that return while the
+store is loading need a later invocation when the owning store becomes ready.
+Wire that readiness edge in the selected state model, alongside later data and
+foreground changes. A revision notification can occur before the readiness guard
+succeeds, so verify initial startup as well as edits made after startup.
+
+When the source contract includes a persisted projection, observe its actual
+application-produced output through the selected backend after the owning action.
+Check only the fields the contract promises. If identity or freshness is required,
+compare the actual schema keys, versions or timestamps rather than inventing
+mandatory IDs, timestamps or file storage for every application. Same-named
+fixture records or one matching display value do not establish record identity. Keep mismatches and raw
+transport evidence. Derive any clearing behavior from the approved source
+contract; the capture helper must not write the expected snapshot or erase old
+application data to make the observation pass. Build success and a proposed
+readiness fix still require device verification before the gap is closed.
 
 **Step 3.4.2: Data flow**
 
@@ -735,7 +791,7 @@ Create `spec/conversion-reports/{unit_id}.md`:
 
 ### Navigation
 
-- Segue "showDetail" → `router.pushUrl` (forward-ref: P-UI-001)
+- Segue "showDetail" → approved Navigation destination with the source item ID (forward-ref: P-UI-001)
 
 ### Resources
 
@@ -779,6 +835,10 @@ Create `spec/conversion-reports/{unit_id}.json` (see Expected Output format).
 - **Exact text**: Preserve all text content, use localization keys
 - **Color accuracy**: Use design tokens, fallback to hex values
 - **Component parity**: Every iOS component has ArkUI equivalent
+
+### Accessibility State Semantics
+
+Map SwiftUI `.accessibilityAddTraits(.isSelected)` to the target's selection semantics, such as ArkUI `accessibilitySelected` when supported by the selected SDK. `accessibilityChecked` describes a checked state; do not use it as an automatic substitute for a selected trait on rating or tag buttons. Preserve the separate rendering rule (for example, filling every star up to the rating) independently of which item is semantically selected. Verify the chosen runtime state with available device evidence; retain disagreements between UITest and inspector fields instead of merging equally named fields.
 
 ### Resource Reference Rules
 

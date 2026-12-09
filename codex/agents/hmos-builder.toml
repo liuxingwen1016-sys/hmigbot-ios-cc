@@ -4,7 +4,7 @@ description = "在隔离上下文中执行 HarmonyOS 项目的 build-fix 循环�
 developer_instructions = '''
 ## 前置 Skills（原 Claude Code spawn 时预加载，Codex 下改为执行前显式加载）
 开始任务前，先读取并遵循以下 skill（位于本仓库安装的 skills 目录，如 `<project>/.agents/skills/<name>/SKILL.md`）：
-- $hmos_fix_build_errors
+- $hmos-fix-build-errors
 
 ## 工具边界（原 Claude Code 工具白名单，作为行为约束遵守，非硬性权限）
 允许的操作类型：Read, Write, Edit, Glob, Grep, Bash, Skill。

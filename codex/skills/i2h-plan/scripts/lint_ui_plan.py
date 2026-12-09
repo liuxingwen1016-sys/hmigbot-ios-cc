@@ -401,7 +401,21 @@ class UIPlannLinter:
             return {}
         priorities: Dict[str, str] = {}
         current: Optional[str] = None
+        priority_column: Optional[int] = None
         for line in path.read_text().splitlines():
+            if line.lstrip().startswith('|'):
+                cells = [cell.strip() for cell in line.strip().strip('|').split('|')]
+                columns = [idx for idx, cell in enumerate(cells) if cell.lower() in {'优先级', 'priority'}]
+                if columns:
+                    priority_column = columns[0]
+                    continue
+                feature = re.match(r'^(?:\[|`)?(F\d{3})\b', cells[0])
+                if feature and priority_column is not None and priority_column < len(cells):
+                    priority = re.match(r'^(P[0-3])\b', cells[priority_column].strip('`'))
+                    if priority:
+                        priorities[feature.group(1)] = priority.group(1)
+                continue
+            priority_column = None
             match = re.match(r'^###\s+(F\d{3})\b', line)
             if match:
                 current = match.group(1)

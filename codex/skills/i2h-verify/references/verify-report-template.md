@@ -6,6 +6,12 @@
 
 # 迁移验证报告
 
+完整运行在报告正文单独记录 `mode: full`。静态转换保留 `mode: static-only` 和实际延期的检查状态。
+
+完整运行的 CHECK-1 报告写入 `spec/verify/check1/check1_result.json`，并在正文单独记录 `static-analysis-sha256: <report_sha256>`，取值来自 `check1_runner.py`。
+
+完整运行的 CHECK-2 报告写入 `spec/verify/check2_result.json`，并在正文单独记录 `check2-identity-sha256: <SHA-256>`，取值为该 JSON 原件的文件摘要。
+
 - **工程**: {鸿蒙工程路径}
 - **iOS 源码**: {iOS 源码路径}
 - **验证范围**: {模块、页面、功能及排除范围}
@@ -13,7 +19,7 @@
 - **未选项**: {CHECK-3/4/5 中用户未选的项目；全选时写"无"}
 - **代码与实测依据**: {工作树状态/相关改动、verifier 轮次与测试包标识}
 - **基础及已选视觉/UT 范围结论**: {PASS / FAIL / PARTIAL；仅 CHECK-1/2 + 已选 CHECK-3/4}
-- **行为验证结果（非门控）**: {CHECK-5 SKIP/WARN/DEFERRED/ERROR；不计入上述结论}
+- **行为验证结果**: {CHECK-5 状态；严格 `--require-behavior` 模式另核对机器回执}
 
 ---
 
@@ -25,11 +31,10 @@
 | CHECK-2 | App 身份校验 | {PASS/FAIL/PARTIAL} | {FAIL 为 0 → PASS；有 FAIL → FAIL} | {检查项通过数/总数} |
 | CHECK-3 | 视觉对齐 | {PASS/FAIL-visual/FAIL-functional/PARTIAL/DEFERRED/SKIP} | {平均相似度、匹配页面数} | {截图路径、对比报告} |
 | CHECK-4 | 单元测试 | {PASS/FAIL/PARTIAL/DEFERRED/SKIP} | {通过率、设计验证率} | {UT 报告路径、轮次} |
-| CHECK-5 | 行为验证（非门控）| {WARN/DEFERRED/ERROR/SKIP} | {当前状态说明} | {行为报告路径（如有）} |
+| CHECK-5 | 行为验证 | {PASS/FAIL/PARTIAL/WARN/DEFERRED/ERROR/SKIP} | {当前状态说明} | {行为报告路径（如有）} |
 
-**注**：
-- 状态含义见下方"结果判定"章节
-- CHECK-5 不参与整体判定（非门控）
+原生 CHECK-5 为 PASS 时，另起一行填入 `behavior-summary-sha256: <report_sha256>`，
+取值来自本轮行为验证命令。完整模式要求五项实际 PASS。仅在基础及已选视觉/UT 子结论中独立列出 CHECK-5。
 
 ---
 
@@ -39,7 +44,7 @@
 
 - 扫描文件数: {数量}
 - 扫描代码行数: {行数}
-- 执行规则数: 15 项（6 通用 + 9 iOS 特有）
+- 执行规则数: 16 项（6 通用 + 10 iOS 特有）
 
 ### 检查结果
 
@@ -107,6 +112,8 @@
 - **iOS**: {iOS Info.plist 路径}
 - **HarmonyOS**: {HarmonyOS app.json5 路径}
 - **锁定名称**: {.migbot/config.json 中的 app_name}
+- **预检范围**: {来源与基础配置 / 含同一签名 HAP 与设备回读的完整身份核验}
+- **签名与设备身份**: {实际回执路径及摘要；仅配置预检时明确未验证}
 
 ### 检查结果
 
@@ -117,7 +124,7 @@
 | versionName | {CFBundleShortVersionString} | {versionName} | {✅ PASS / ⚠️ WARN} | {是否一致} |
 | versionCode | {CFBundleVersion} | {versionCode} | {✅ PASS / ⚠️ WARN} | {是否一致} |
 | app_name | {CFBundleDisplayName} | {实际显示名} | {✅ PASS / ❌ FAIL} | {与锁定名称比较} |
-| 应用图标 | {Assets.xcassets 路径} | {layered-image.json} | {✅ PASS / ❌ FAIL} | {是否存在且引用正确} |
+| 应用图标 | {Assets.xcassets 路径} | {实际 App／主 Ability icon 引用及解析文件} | {✅ PASS / ❌ FAIL} | {是否存在且引用正确} |
 | 图标尺寸 | - | 前景: {size} KB, 背景: {size} KB | {✅ PASS / ⚠️ WARN} | {≤ 1 KB 为疑似默认图} |
 
 ### FAIL 详情（如有）
@@ -164,6 +171,10 @@
 - 平均相似度: {百分比}%
 
 ### 差异分析
+
+正式绑定的 CHECK-3 未通过时，从本轮续跑检查的 `verification.visual_evidence.unpassed_pairs`
+读取每个 pair 的状态、已验证差异和原件索引。按 pair 列出原因并链接项目内的原图、原树或
+对比报告。缺原件的 pair 保留重放给出的缺项原因。来源路径和摘要沿用当前已绑定归档。
 
 #### 功能性差异（如有）
 
@@ -404,3 +415,5 @@
 **生成时间**: {ISO 8601 时间戳}  
 **生成工具**: i2h-verify v2.0
 
+
+原始测量应填写 MEASURED/SKIP/DEFERRED/ERROR 及本轮 check3-status.json 路径；只有正式绑定视觉证据才能填写视觉 PASS，不把基础配置退出0当作完整Verify。

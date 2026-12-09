@@ -14,381 +14,99 @@ Pipeline 第五步：生成最终的回顾报告和度量指标。
 
 ## 1. 前置检查
 
-检查 verify 产出物：
-- [ ] `spec/verify-report.md` 存在
-- [ ] `spec/migration-report.md` 存在
+使用与本轮运行相同验收参数调用
+[pipeline_resume.py 的续跑检查](../i2h-plan/references/marker-contract.md)。
+使用结果中 Execute 的 `checks.marker.paths[0]`、Execute 的
+`checks.report.path` 和 Verify 的 `checks.report.path` 读取本轮验收原件。
+Execute 和 Verify 均完成后才开始回顾。记录原件摘要，供封存前复核。
 
 ## 2. 收集度量数据
 
-### Step 2.1: 代码统计
+### Step 2.1: 代码行数与文件数
+
+以目标项目为当前目录，一次读取两侧当前统计：
 
 ```bash
-# iOS 代码行数
-ios_lines=$(find "$IOS_PATH" -name "*.swift" -not -path "*/Tests/*" -exec wc -l {} + | tail -1 | awk '{print $1}')
-
-# HarmonyOS 代码行数
-hos_lines=$(find "$HOS_PATH/entry/src/main/ets" -name "*.ets" -exec wc -l {} + | tail -1 | awk '{print $1}')
+.migbot/bin/i2h retrospect-metrics
 ```
 
-### Step 2.2: 文件统计
+iOS 统计配置中已绑定源码目录下的 Swift 文件，排除 `Tests` 和构建、依赖目录。
+HarmonyOS 统计当前目标项目 `entry/src/main/ets` 中的 ArkTS 文件。
 
-```bash
-# iOS 文件数
-ios_files=$(find "$IOS_PATH" -name "*.swift" -not -path "*/Tests/*" | wc -l)
+`receipts` 记录本轮 Execute 标记的摘要与当前源摘要的绑定。Verify 的 Markdown 原件保留路径和摘要，其正式结论与行为证据仍按当前 Verify 门禁核对。
+输出的两侧 `status` 独立。使用 `MEASURED` 的 `path`、`files`、`lines` 作为报告原值。
+遇到 `UNKNOWN`，引用对应 `reason` 并将该侧标为未采集。只有两个有效数值且基数大于零时才计算增幅。
 
-# HarmonyOS 文件数
-hos_files=$(find "$HOS_PATH/entry/src/main/ets" -name "*.ets" | wc -l)
-```
+### Step 2.2: 转换、质量与用时
 
-### Step 2.3: 转换率统计
-
-从 `spec/execute/stage1-*.md` 提取自动转换率数据
-
-### Step 2.4: 时间统计
-
-从各阶段时间戳计算总用时
+- 用本轮 Execute 报告的转换数据和获批范围，引用转换率、占位符与编译结果的来源。
+- 用本轮 Verify 报告逐项记录实际验收结果和未执行项，引用对应原件。
+- 用本轮阶段计时和可绑定的用量回执记录耗时与 token。成本需要有本轮可核实的数据。
+- 输入缺失或范围不同的指标标记 `UNKNOWN`。人工工期、成本和效率比较需要同范围基准。
 
 ## 3. 生成度量报告
 
-生成 `docs/retrospect-report-YYYY-MM-DD.md`:
+按以下模板生成 `docs/retrospect-report-YYYY-MM-DD.md`。将字段替换为本轮证据和结论，缺项使用 `UNKNOWN`。
 
 ```markdown
-# iOS → HarmonyOS 迁移度量报告
+# iOS → HarmonyOS 迁移回顾报告
 
-## 项目信息
-- 项目名称: Cuike
-- iOS 版本: 1.0
-- HarmonyOS 版本: 1.0
-- 迁移日期: 2024-11-01
-- 执行模式: 全自动流水线
+## 项目与范围
+- 项目和日期：{本轮项目名、日期}
+- 验收范围：{完整或静态以及所选检查}
 
 ## 代码规模
+| 侧 | 路径 | 状态 | 文件数 | 行数 | 诊断 |
+| --- | --- | --- | --- | --- | --- |
+| iOS Swift | {path} | {status} | {files} | {lines} | {reason} |
+| HarmonyOS ArkTS | {path} | {status} | {files} | {lines} | {reason} |
 
-### iOS (源)
-- Swift 文件: 21 个
-- 代码行数: 1,878 行
-- SwiftUI Views: 10 个
-- UIKit ViewControllers: 1 个
-- 功能模块: 5 个
+## 迁移指标与验收
+- 转换、占位及编译：{本轮 Execute 数据和原件}
+- CHECK 结果：{逐项状态和 Verify 原件}
+- 耗时与用量：{阶段数据及原件}
 
-### HarmonyOS (目标)
-- ArkTS 文件: 65 个
-- 代码行数: 2,485 行
-- 页面组件: 11 个
-- 功能模块: 4 个 (+ 1 可选)
-- 资源文件: 已转换
-
-### 代码增长
-- 文件数: +209% (21 → 65)
-- 代码行数: +32% (1,878 → 2,485)
-- 原因: ArkTS 需要更多样板代码、类型声明
-
-## 转换指标
-
-### 自动转换率
-- 平均: 91.5%
-- 最高: 94.2% (BrewView)
-- 最低: 85.7% (JournalView)
-- Stage 1 总体: 91.5%
-
-### 人工调整
-- 需要调整的文件: 6 个 (9%)
-- 主要调整项:
-  - API 适配: 4 处
-  - 复杂组件优化: 3 处
-  - 样式微调: 8 处
-
-### 占位符
-- 总数: 3 个
-- 已填充: 3 个 (100%)
-- 类型:
-  - thirdparty-sdk: 1
-  - data-layer-migration: 1
-  - complex-logic: 1
-
-## 时间消耗
-
-### 各阶段用时
-- **i2h-spec**: 5 分钟
-- **i2h-plan**: 2 分钟
-- **i2h-execute**: 187 分钟
-  - Stage 0 (UI 前置): 2 分钟
-  - Stage 1 (UI 转换): 45 分钟
-  - Stage 2 (Base 层): 15 分钟
-  - Stage 3 (Feature Slices): 115 分钟
-  - Stage 4 (最终整合): 10 分钟
-- **i2h-verify**: 15 分钟
-- **i2h-retrospect**: 3 分钟
-
-### 总计
-- **总用时**: 212 分钟 (3.5 小时)
-- **vs 手工预估**: 40 小时
-- **效率提升**: 11.3x
-
-## Token 消耗
-
-- **总 Token**: 约 420K
-- **成本**: 约 $7
-- **平均每行代码**: 169 tokens
-- **平均每文件**: 6,462 tokens
-
-## 质量指标
-
-### 编译
-- 编译成功率: 100%
-- 编译错误: 0 个
-- 编译警告: 3 个
-
-### 覆盖率
-- UI 覆盖率: 100% (11/11)
-- 功能覆盖率: 100% (4/4 + 1 可选跳过)
-- API 覆盖率: 95% (OCR 未实现)
-
-### 还原度
-- UI 还原度: 88%
-- 功能还原度: 95%
-- 整体还原度: 91.5%
-
-### Findings
-- 总数: 9 个
-- Blocking: 0 个
-- Warnings: 9 个（已记账）
-- 已修复: 100%
-
-## 对比分析
-
-### vs 预期目标
-
-| 指标 | 预期 | 实际 | 达成率 |
-|------|------|------|--------|
-| 转换时间 | < 4小时 | 3.5小时 | ✅ 112% |
-| Token 消耗 | < 500K | 420K | ✅ 116% |
-| 自动转换率 | > 90% | 91.5% | ✅ 102% |
-| UI 还原度 | > 85% | 88% | ✅ 103% |
-| 编译通过 | 是 | 是 | ✅ 100% |
-
-### vs 手工迁移
-
-| 维度 | 工具迁移 | 手工迁移 | 优势 |
-|------|---------|---------|------|
-| 时间 | 3.5小时 | 40小时 | 11x ⬆️ |
-| 成本 | $7 | $2000+ | 285x ⬇️ |
-| 错误率 | < 5% | 15-20% | 3-4x ⬇️ |
-| 一致性 | 高 | 中 | ⬆️ |
-| 可追溯 | 完整 | 部分 | ⬆️ |
-
-## 成功因素
-
-### 1. 充分的前期设计 ✅
-- 64,250 字设计文档
-- 完整的技术方案
-- 清晰的映射规则
-
-### 2. 自动化工具 ✅
-- 模板转换器（91.5%自动化）
-- 批量处理
-- 智能调度
-
-### 3. SwiftUI 优势 ✅
-- 语法相似度高 (>90%)
-- 组件对应清晰
-- 易于映射
-
-### 4. 质量保证机制 ✅
-- findings 闭环
-- 3 个编译门
-- 多层验证
-
-## 遗留问题
-
-### 已知缺陷
-1. ⚠️  UI 细节差异（字体、间距）
-2. ⚠️  列表滚动性能待优化
-3. ⚠️  3 个编译警告
-
-### 待实现功能
-1. ⚠️  OCR 功能（可选，已标记）
-
-### 改进建议
-1. 微调 UI 样式
-2. 优化列表性能
-3. 处理编译警告
-4. 实现 OCR（如需要）
-
-## 经验总结
-
-### 技术经验
-1. ✅ SwiftUI → ArkUI 映射成熟
-2. ✅ 模板转换策略有效
-3. ✅ 批量处理效率高
-4. ✅ findings 机制保证质量
-
-### 流程经验
-1. ✅ spec → plan → execute 流程合理
-2. ✅ 分阶段验证保证质量
-3. ✅ 编译门有效防止错误传播
-4. ✅ Worker/Closer 模式避免冲突
-
-### 工具价值
-1. ✅ 节省时间: 36.5 小时
-2. ✅ 降低成本: $1,993
-3. ✅ 提高质量: 错误率降低 3-4x
-4. ✅ 提升一致性: 规则驱动
-
-### 优化方向
-1. 🔧 升级到 SourceKitten（提高准确度到 100%）
-2. 🔧 完善映射规则库（提高自动转换率）
-3. 🔧 增强 UI 还原度（接近 95%）
-4. 🔧 性能优化
-
-## 结论
-
-✅ **迁移成功**
-
-本次 iOS → HarmonyOS 迁移项目圆满完成，超过预期目标：
-
-### 核心成就
-- ✅ 3.5 小时完成（vs 预期 4 小时）
-- ✅ 91.5% 自动转换率（超过 90% 目标）
-- ✅ 88% UI 还原度（超过 85% 目标）
-- ✅ 100% 编译通过
-- ✅ 0 blocking findings
-
-### 价值体现
-- 节省时间: 36.5 小时
-- 节省成本: $1,993
-- 提高质量: 错误率降低 3-4x
-- 提升效率: 11.3x 加速
-
-### 可推广性
-本工具和流程可应用于其他 iOS → HarmonyOS 迁移项目，预期效果相似。
-
-### 技术验证
-- ✅ 证明了 SwiftUI → ArkUI 高相似度（>90%）
-- ✅ 证明了模板转换可行性
-- ✅ 证明了自动化流水线价值
-
-## 交付清单
-
-### 完整工程
-✅ 路径: $HOS_PATH  
-✅ 状态: 可编译可运行
-
-### 源代码
-✅ ArkTS 文件: 65 个  
-✅ 资源文件: 已转换  
-✅ 配置文件: 已生成
-
-### 文档
-✅ spec/baseline/ (分析结果)  
-✅ spec/execute/ (执行记录)  
-✅ spec/verify/ (验证报告)  
-✅ docs/ (最终报告)
-
-### 测试
-✅ 编译测试: 通过  
-✅ 结构测试: 通过  
-✅ API 测试: 通过  
-✅ UI 对比: 88% 相似度  
-✅ 行为测试: 通过
-
-### 已知问题
-⚠️  UI 细节微调（非阻断）  
-⚠️  性能优化（非阻断）  
-⚠️  OCR 功能未实现（可选）
-
-### 下一步建议
-1. 在真机上全面测试
-2. 微调 UI 细节
-3. 优化列表性能
-4. 根据需要实现 OCR
+## 交付与待办
+- 交付物：{实际可核对的源码、规格、计划、编译或安装产物及回执}
+- 已知问题和未执行项：{本轮记录及对应检查}
+- 结论：{当前范围的验收结果}
 ```
 
 ## 4. 生成交付清单
 
-生成 `docs/delivery-checklist.md`:
+生成 `docs/delivery-checklist.md`，列出实际交付工程、迁移规格、执行记录、验证报告和度量报告。
+对每项构建、运行或验证义务，记录本轮状态及原件路径。使用本项目批准的验收阈值。
 
-```markdown
-# 交付清单
-
-## ✅ 完整工程
-- [ ] 代码可编译
-- [ ] 代码可运行
-- [ ] 通过所有验证
-
-## ✅ 文档交付
-- [ ] 迁移规格（spec/）
-- [ ] 执行记录（spec/execute/）
-- [ ] 验证报告（spec/verify/）
-- [ ] 度量报告（docs/retrospect-report-*.md）
-
-## ✅ 质量保证
-- [ ] 0 blocking findings
-- [ ] 编译 100% 通过
-- [ ] UI 还原度 > 85%
-
-## ⚠️  已知问题
-- [ ] UI 细节待微调
-- [ ] 性能待优化
-- [ ] OCR 功能待实现（可选）
-
-## 📋 使用说明
-1. 编译: `cd $HOS_PATH && ./hvigorw assembleHap`
-2. 安装: `hdc install entry/build/.../entry.hap`
-3. 运行: `hdc shell aa start -a EntryAbility -b <bundle>`
-```
+项目包含发布交付时，在同一清单补记已核验的软件包和包名、版本、设备范围、发布签名与 Profile、权限及测试回执。分别记录本地证据和开发者中心仍待核对的事项。参考华为开发者中心的发布流程、邀请测试与上架自检。Verify 继续按本轮批准范围判定。
 
 ## 5. 完成标记
 
-创建 `spec/retrospect-complete.txt` 作为 **schema-2 JSON marker**。在最终
-`docs/retrospect-report*.md` 写完后，按照
+创建 `spec/retrospect-complete.txt` 作为 **schema-2 JSON marker**。
+写完回顾报告后复核前置原件摘要，再按
 [marker-contract.md](../i2h-plan/references/marker-contract.md) 调用
-`marker_contract.write_marker()`，传入 `stage="i2h-retrospect"`、当前
-`target_input_sha256` 和最终回顾报告路径。不要再写纯文本
-`i2h-retrospect completed`，也不要把 marker 自身作为 artifact。
+`marker_contract.write_marker()`。传入 `stage="i2h-retrospect"` 和当前
+`target_input_sha256`，封存本轮唯一一份 `docs/retrospect-report*.md`、
+当前 Execute 完成标记、迁移报告和 Verify 报告。前置原件有变动时，从最新
+原件重新生成回顾。用本轮验收参数再次执行续跑检查，确认 `resume_stage`
+为 `complete` 后提交交付结论。
 
 ## 6. 最终输出
 
-```
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-🎉 iOS → HarmonyOS 迁移完成！
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-✅ 5 阶段流水线全部完成
-
-阶段 1: i2h-spec        ✅ 完成 (5 分钟)
-阶段 2: i2h-plan        ✅ 完成 (2 分钟)
-阶段 3: i2h-execute     ✅ 完成 (187 分钟)
-阶段 4: i2h-verify      ✅ 完成 (15 分钟)
-阶段 5: i2h-retrospect  ✅ 完成 (3 分钟)
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-📊 关键指标:
-   总用时: 3.5 小时 (vs 手工 40 小时)
-   Token 消耗: 420K ($7)
-   自动转换率: 91.5%
-   UI 还原度: 88%
-   编译通过: ✅ 100%
-
-📁 交付物:
-   完整鸿蒙工程: $HOS_PATH
-   度量报告: docs/retrospect-report-2024-11-01.md
-   交付清单: docs/delivery-checklist.md
-
-🎯 状态: ✅ 可编译可运行
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-项目迁移成功！效率提升 11.3x！🚀
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-```
+报告当前范围的续跑结论，并列出实际通过项、未执行项及报告路径。
+完整交付结论使用本轮完整验收回执。静态模式说明本轮静态结果和待验证的运行时检查。
 
 ## 收尾：上报阶段用量
 
 ```bash
 .migbot/bin/i2h mark-stage i2h-retrospect
 ```
+
+
+## 源码优先模式的回顾边界
+
+若转换使用`SOURCE_READY_RUNTIME_PENDING`交接，最终回顾须按[源码优先交接](../i2h-spec/references/source-authoritative-handoff.md)的`source-authoritative-report`块绑定当前handoff、原pending、全部差异ID以及两份差异台账的精确SHA。说明源码语义、源端观察、目标处理与真实验证状态；不能把源码转换准入写成完整运行验收通过。缺少差异或待验绑定的报告不能满足完成门禁。原有完整Verify及前序产物绑定继续执行。
+
+
+## 替换组件选型与等待计时
+
+报告列出Spec实际选择的方案、批准来源与当前绑定；不要把推荐当选择。新计时口径conversion_seconds扣除真实开发者等待，developer_wait_seconds单列，原wall_seconds/observed_wall_seconds保留。旧回执无该口径时明确报告原始范围，不把工具修复、研究、网络或编译时间计为人工等待。使用pipeline_resume.py --timing-report或run-pipeline返回的conversion_timing，不自行估算。

@@ -4,6 +4,7 @@
 
 使用感知哈希算法对比 iOS 和 HarmonyOS 截图
 """
+from __future__ import annotations
 import sys
 import json
 import hashlib
@@ -14,9 +15,7 @@ try:
     from PIL import Image, ImageChops, ImageStat
     import imagehash
 except ImportError:
-    print("错误: 需要安装 PIL 和 imagehash", file=sys.stderr)
-    print("运行: pip3 install Pillow imagehash", file=sys.stderr)
-    sys.exit(1)
+    Image = ImageChops = ImageStat = imagehash = None
 
 
 class ScreenshotComparator:
@@ -34,6 +33,8 @@ class ScreenshotComparator:
         pixel_threshold: int = 30,
         regions_manifest: Optional[str] = None,
     ):
+        if Image is None or imagehash is None:
+            raise RuntimeError('Screenshot comparison requires Pillow and imagehash in the selected Python environment')
         self.ios_dir = Path(ios_dir)
         self.harmonyos_dir = Path(harmonyos_dir)
         self.hash_size = hash_size
@@ -255,7 +256,10 @@ class ScreenshotComparator:
 
         for ios_img in ios_images:
             page_name = ios_img.stem
-            harmonyos_img = self.harmonyos_dir / ios_img.name
+            candidates = [self.harmonyos_dir / (page_name + suffix)
+                          for suffix in ('.png', '.jpeg', '.jpg')]
+            candidates = [path for path in candidates if path.is_file()]
+            harmonyos_img = candidates[0] if len(candidates) == 1 else self.harmonyos_dir / ios_img.name
 
             print(f"   对比: {page_name}...", end=" ")
 
@@ -266,7 +270,15 @@ class ScreenshotComparator:
             }
 
             # 检查 HarmonyOS 截图是否存在
-            if not harmonyos_img.exists():
+            if len(candidates) > 1:
+                comparison.update({
+                    "status": "error",
+                    "error": "Ambiguous HarmonyOS screenshots for the same state",
+                    "candidates": [str(path) for path in candidates],
+                })
+                results["summary"]["error"] += 1
+                print("❌ 同一状态有多张目标截图，请明确本次证据")
+            elif not candidates:
                 comparison.update({
                     "status": "missing_harmonyos",
                     "similarity": 0,
@@ -434,7 +446,7 @@ def main():
             args.pixel_threshold,
             args.regions_manifest,
         )
-    except ValueError as exc:
+    except (ValueError, RuntimeError) as exc:
         print(f"错误: {exc}", file=sys.stderr)
         sys.exit(2)
     results = comparator.compare_all()
@@ -461,6 +473,8 @@ def main():
         sys.exit(1)
 
     summary = results.get("summary", {})
+    if summary.get("error", 0) or summary.get("missing_harmonyos", 0):
+        sys.exit(1)
     if args.regions_manifest and summary.get("content_gate") != "pass":
         sys.exit(1)
     avg = summary.get("avg_similarity", 0)

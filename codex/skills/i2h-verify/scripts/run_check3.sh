@@ -22,6 +22,7 @@ HARMONYOS_ROOT=""
 OUTPUT_DIR="spec/verify"
 IOS_DEVICE=""
 HOS_DEVICE=""
+IOS_DEVICE_TYPE=""
 VERBOSE=0
 
 # 脚本目录
@@ -56,8 +57,9 @@ CHECK-3 视觉对齐主集成脚本
     --ios-root PATH          iOS 项目根目录
     --harmonyos-root PATH    HarmonyOS 项目根目录
     --output DIR             输出目录 (默认: spec/verify)
-    --ios-device UDID        指定 iOS 设备 UDID (可选)
-    --hos-device ID          指定 HarmonyOS 设备 ID (可选)
+    --ios-device UDID        指定 iOS 设备 UDID（必填）
+    --hos-device ID          必填，明确的 HarmonyOS 设备 ID
+    --ios-device-type TYPE  必填，simulator 或 physical
     -v, --verbose            详细输出
     -h, --help               显示帮助
 
@@ -89,6 +91,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --ios-device)
             IOS_DEVICE="$2"
+            shift 2
+            ;;
+        --ios-device-type)
+            IOS_DEVICE_TYPE="$2"
             shift 2
             ;;
         --hos-device)
@@ -123,83 +129,17 @@ fi
 
 log "🔍 Step 1: 检测设备可用性"
 
-# 检测 iOS 设备
-if [ -z "$IOS_DEVICE" ]; then
-    log "   检测 iOS 设备..."
-    IOS_DEVICE=$(python3 "$SCRIPT_DIR/ios_device_checker.py" --quiet 2>/dev/null || true)
-
-    if [ -z "$IOS_DEVICE" ]; then
-        log "   ❌ 未找到可用的 iOS 设备"
-        log "   恢复条件:"
-        log "      1. 启动 iOS 模拟器"
-        log "      2. 或连接 iOS 真机并安装 libimobiledevice"
-
-        # 生成 DEFERRED 报告
-        mkdir -p "$OUTPUT_DIR"
-        cat > "$OUTPUT_DIR/ui-comparison.md" << 'EOFR'
-# UI 对比验证报告
-
-## 执行状态
-❌ DEFERRED - iOS 设备不可用
-
-## 原因
-未找到可用的 iOS 设备（模拟器或真机）
-
-## 恢复条件
-1. 启动 iOS 模拟器 (Xcode > Open Developer Tool > Simulator)
-2. 或连接 iOS 真机并安装 libimobiledevice:
-   ```bash
-   brew install libimobiledevice
-   ```
-
-## CHECK-3 判定
-- **状态**: DEFERRED
-- **原因**: iOS 设备不可用
-
-EOFR
-        exit 1
-    fi
-
-    log "   ✅ iOS 设备: $IOS_DEVICE"
-else
-    log "   使用指定的 iOS 设备: $IOS_DEVICE"
-fi
-
-# 检测 HarmonyOS 设备
-if [ -z "$HOS_DEVICE" ]; then
-    log "   检测 HarmonyOS 设备..."
-    HOS_DEVICE=$(hdc list targets 2>/dev/null | grep -v "Empty" | head -1 || true)
-
-    if [ -z "$HOS_DEVICE" ]; then
-        log "   ❌ 未找到可用的 HarmonyOS 设备"
-
-        # 生成 DEFERRED 报告
-        mkdir -p "$OUTPUT_DIR"
-        cat > "$OUTPUT_DIR/ui-comparison.md" << 'EOFR'
-# UI 对比验证报告
-
-## 执行状态
-❌ DEFERRED - HarmonyOS 设备不可用
-
-## 原因
-未找到可用的 HarmonyOS 设备
-
-## 恢复条件
-1. 连接 HarmonyOS 设备或启动模拟器
-2. 确保 hdc 命令可用
-
-## CHECK-3 判定
-- **状态**: DEFERRED
-- **原因**: HarmonyOS 设备不可用
-
-EOFR
-        exit 1
-    fi
-
-    log "   ✅ HarmonyOS 设备: $HOS_DEVICE"
-else
-    log "   使用指定的 HarmonyOS 设备: $HOS_DEVICE"
-fi
+# Selection is supplied by check3_runner; no default/first device and no app lifecycle operations.
+[ -n "$IOS_DEVICE" ] && [ -n "$HOS_DEVICE" ] || error "必须显式指定两端设备"
+case "$IOS_DEVICE_TYPE" in simulator|physical) ;; *) error "必须指定 simulator 或 physical 类型" ;; esac
+python3 - "$IOS_DEVICE" "$HOS_DEVICE" <<'CHECK_IDS'
+import re, sys
+if not all(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.:_-]{7,127}', item) for item in sys.argv[1:]):
+    raise SystemExit('Invalid device identifiers')
+CHECK_IDS
+log "仅采集调用者准备好的前台画面；不安装、启动应用或进行状态导航"
+mkdir -p "$OUTPUT_DIR"
+printf '%s\n' '{"foreground_capture_only":true,"recorded_state_arrival":false,"formal_visual_verified":false}' > "$OUTPUT_DIR/capture-scope.json"
 
 # ============================================================================
 # Step 2: 准备目录
@@ -228,8 +168,13 @@ PAGE_LIST_FILE="$OUTPUT_DIR/.page-list.txt"
 # 从 ui-manifest.md 提取页面
 if [ -f "spec/baseline/ui-manifest.md" ]; then
     verbose "   从 ui-manifest.md 提取页面"
-    grep -E "^##\s+\w+(View|Page)" spec/baseline/ui-manifest.md | \
-        sed -E 's/^##\s+([A-Za-z0-9_]+).*/\1/' > "$PAGE_LIST_FILE" || true
+    python3 - "$PAGE_LIST_FILE" <<'READ_PAGES'
+import re, sys
+from pathlib import Path
+text = Path('spec/baseline/ui-manifest.md').read_text(encoding='utf-8')
+labels = re.findall(r'(?m)^##\s+([\w-]*(?:View|Page))\b', text)
+Path(sys.argv[1]).write_text('\n'.join(labels) + ('\n' if labels else ''), encoding='utf-8')
+READ_PAGES
 fi
 
 # 扩展：从 gate-release 添加页面
@@ -258,6 +203,14 @@ else
     error "未找到页面列表"
 fi
 
+python3 - "$PAGE_LIST_FILE" <<'CHECK_LABELS'
+import re, sys
+from pathlib import Path
+labels = Path(sys.argv[1]).read_text(encoding='utf-8').splitlines()
+if not labels or any(not re.fullmatch(r'[\w-]+', item, re.UNICODE) for item in labels):
+    raise SystemExit('Missing or unsafe screenshot labels')
+CHECK_LABELS
+
 # ============================================================================
 # Step 4: iOS 端截图
 # ============================================================================
@@ -273,7 +226,7 @@ while IFS= read -r page; do
     verbose "   截图: $page"
 
     # 检测设备类型
-    if echo "$IOS_DEVICE" | grep -q "^[A-F0-9-]\{36\}$"; then
+    if [ "$IOS_DEVICE_TYPE" = "simulator" ]; then
         # 模拟器 UDID（36位UUID）
         xcrun simctl io "$IOS_DEVICE" screenshot "$IOS_SCREENSHOT_DIR/${page}.png" 2>/dev/null
     else
@@ -300,33 +253,7 @@ log "   ✅ iOS 截图完成: 成功 $IOS_SUCCESS, 失败 $IOS_FAILED"
 
 log "📱 Step 5: HarmonyOS 端截图采集"
 
-# 查找并安装 HAP
-HAP_FILE=$(find "$HARMONYOS_ROOT" -name "*.hap" -type f | head -1)
-if [ -n "$HAP_FILE" ]; then
-    log "   安装应用: $(basename "$HAP_FILE")"
-    hdc -t "$HOS_DEVICE" install "$HAP_FILE" 2>&1 | grep -v "warning" || true
-fi
-
-# 获取 bundle name
-HOS_BUNDLE=$(python3 -c "
-import json
-import sys
-try:
-    with open('$HARMONYOS_ROOT/AppScope/app.json5') as f:
-        content = f.read()
-        # 简单处理 JSON5
-        lines = [l for l in content.split('\n') if not l.strip().startswith('//')]
-        data = json.loads('\n'.join(lines))
-        print(data.get('app', {}).get('bundleName', ''))
-except:
-    pass
-" 2>/dev/null)
-
-if [ -n "$HOS_BUNDLE" ]; then
-    log "   启动应用: $HOS_BUNDLE"
-    hdc -t "$HOS_DEVICE" shell aa start -a EntryAbility -b "$HOS_BUNDLE" 2>/dev/null || true
-    sleep 2
-fi
+# The caller owns application installation, startup and foreground preparation.
 
 HOS_SUCCESS=0
 HOS_FAILED=0
@@ -337,8 +264,8 @@ while IFS= read -r page; do
     verbose "   截图: $page"
 
     # HarmonyOS 截图
-    hdc -t "$HOS_DEVICE" shell snapshot_display -f "/data/local/tmp/${page}.png" 2>/dev/null || true
-    hdc -t "$HOS_DEVICE" file recv "/data/local/tmp/${page}.png" "$HOS_SCREENSHOT_DIR/${page}.png" 2>/dev/null || true
+    hdc -t "$HOS_DEVICE" shell snapshot_display -f "/data/local/tmp/${page}.png" 2>/dev/null
+    hdc -t "$HOS_DEVICE" file recv "/data/local/tmp/${page}.png" "$HOS_SCREENSHOT_DIR/${page}.png" 2>/dev/null
 
     if [ -f "$HOS_SCREENSHOT_DIR/${page}.png" ]; then
         verbose "      ✅ 成功"
@@ -398,9 +325,9 @@ with open('$COMPARISON_DIR/comparison-results.json') as f:
 log "   平均相似度: ${AVG_SIMILARITY}%"
 
 if [ "$COMPARE_EXIT_CODE" -eq 0 ]; then
-    log "   ✅ CHECK-3 判定: PASS (平均相似度 ≥ 85%)"
+    log "   ✅ 旧图像指标达到测量阈值 ≥ 85%；不代表正式视觉通过"
     exit 0
 else
-    log "   ❌ CHECK-3 判定: FAIL (平均相似度 < 85%)"
+    log "   ❌ 旧图像指标未达到测量阈值 85%；不代表正式视觉结论"
     exit 1
 fi

@@ -74,6 +74,16 @@ ModelB N:1 ModelC
 
 ## 3. 数据库设计（如适用）
 
+### 证据状态
+
+| 对象 | 本轮状态与依据 |
+| --- | --- |
+| iOS 源模型 | 从 `resources-inventory.json:persistence` 引用带摘要的字段、关系、删除规则及明确版本。记录唯一约束；物理主键由独立依据确认 |
+| iOS 源生成 DDL | 分别记录 `not_collected` 或 `not_applicable`，并链接已有的实际导出资料（如项目提供） |
+| HarmonyOS schema | 单独记录目标 SQL 或本节的表定义，关联合同路径与 SHA |
+| HarmonyOS 升级 | 单独记录已纳入的旧版本、部分升级复跑和 DDL／回填依据 |
+| 运行证据 | 由原生 Verify 的设备、同一安装和条款绑定支持；方案阶段记录 `not_run` |
+
 ### 表结构
 
 如果 iOS 使用 SwiftData/Core Data，说明 HarmonyOS 对应的表结构：

@@ -1,6 +1,14 @@
 ---
 name: arkts-behavior-verify
 description: 联合审查并有界修复 Android→HarmonyOS/ArkTS 的设置与点击效果断链。用于要求同时检查持久化设置是否真正生效、点击命令是否到达业务结果的迁移工程；默认完成 Baseline Review 与一轮修复，支持首轮结束后继续 Quick Review 与 Round 2，也支持初始化时选择 full-repair。不要用于纯视觉对齐、导航拓扑重设计、通用迁移或仅解释代码。
+metadata:
+  type: codebase
+  domain: migration
+  tags:
+  - setting
+  - interaction
+  - behavior-alignment
+  - bounded-repair
 ---
 # arkts-behavior-verify — 行为验证
 

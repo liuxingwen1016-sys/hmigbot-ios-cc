@@ -22,17 +22,17 @@ Stage 0 负责**静态资源事实消费与资源落地**，是执行的前置�
 
 ### 模式选择
 
-根据 `spec/.i2h/config.json` 中的 `resource_policy` 字段选择：
+当前 iOS 流水线使用 Spec 的规范资源索引。仅当已确认的历史执行明确使用兼容模式时，沿用对应模式。
 
-1. **static-v1** (推荐)
+1. **static-v1**（当前 iOS 流程）
    - 读取 `spec/.i2h/target-input.json`
    - 读取 canonical `spec/baseline/res-index/`
-   - 执行静态事实校验
+   - 按 [资源事实交接契约](resource-facts-handoff.md) 核对本轮输入
 
 2. **legacy** (兼容模式)
-   - 读取 plans/execution-plan.md
+   - 读取历史执行中已确认的计划路径。当前 indexed-v1 计划为 `spec/baseline/plans/ui-plan.md` 与 `spec/baseline/plans/feature-plan.md`
    - 扫描已审批 UI/Feature Spec 及源码中的资源引用
-   - 批量落地资源
+   - 批量落地资源。`static-v1-shadow` 只用新索引做比对，资源转换仍沿用历史执行的输入
 
 ---
 
@@ -45,23 +45,16 @@ Stage 0 负责**静态资源事实消费与资源落地**，是执行的前置�
 **校验内容**:
 1. 文件存在性
 2. Schema 完整性
-3. SHA256 哈希值
+3. `target_input_sha256` 与已批准清单和资源索引记录一致
 
-**格式**:
+`ui_evidence.py` 生成的主要字段如下：
 ```json
 {
-  "version": "1.0",
-  "ios_project": {
-    "path": "/path/to/ios/project",
-    "bundle_id": "com.example.app",
-    "version": "1.0.0"
-  },
-  "harmonyos_project": {
-    "path": "/path/to/harmonyos/project",
-    "bundle_name": "com.example.app",
-    "version": "1.0.0"
-  },
-  "sha256": "abc123..."
+  "schema_version": 1,
+  "target_input_sha256": "<Spec 输入摘要>",
+  "source": "ios-static-evidence",
+  "runtime_required": false,
+  "inventory": "<resources-inventory.json 路径>"
 }
 ```
 
@@ -73,11 +66,12 @@ Stage 0 负责**静态资源事实消费与资源落地**，是执行的前置�
 - `values.json` — 字符串、颜色、尺寸等值资源
 - `drawables.json` — 图片资源
 - `usage.json` — 资源引用关系
-- `design-tokens.json` — 设计 token（可选）
+- `design-tokens.json` — 设计 token
+- `handoff.json` — 本轮静态扫描来源与未解决资源索引
 
 **校验内容**:
 - 文件存在性
-- `target_input_sha256` 与 target-input.json 的哈希一致
+- `target_input_sha256` 与 `target-input.json` 中的同名字段一致
 
 **values.json 示例**:
 ```json
@@ -145,14 +139,14 @@ grep -r "\$r('app\." entry/src/main/ets/ | \
 
 **示例**:
 ```bash
-# 调用资源转换
-python3 scripts/sweep_resources.py \
-  --project-root . \
-  --ios-root ../ios-project \
-  --res-index spec/baseline/res-index/
+# 资源转换后核查项目 SVG
+python3 "${CODEX_PLUGIN_ROOT:-.agents}/skills/i2h-execute/scripts/sweep_resources.py" \
+  --project-root . --all-svg --output-json spec/execution/svg-audit.json
 ```
 
 ### Step 6: SVG/资源保真检查
+
+上面的入口只检查 SVG。资源转换按资源事实和映射接入实际目标目录，转换前的资源缺口继续登记。
 
 **检查内容**:
 1. 图片尺寸是否保真
@@ -283,9 +277,9 @@ HarmonyOS: color_primary
 - 保留脚手架占位，部署期再落地
 
 **i2h 例外与门禁**:
-- 如果 signing profile 已与源工程 bundle ID 对齐，i2h 必须在 Stage 0 直接写入真实 `bundleName`、`vendor` 和版本字段，并在 `identity_status=PASS` 时进入 Stage 1。
+- 如果 signing profile 已与所选鸿蒙包名对齐，i2h 在 Stage 0 写入该 `bundleName`、真实 `vendor` 和版本字段，并在 `identity_status=PASS` 时进入 Stage 1。默认选择解析后的 iOS 包名。
 - 如果 signing profile 仍绑定模板 bundleName，允许保留模板值仅用于诊断或未签名构建，但必须写入 `identity_signing_pending` 阻断项。真实 i2h verify 不得把 `com.example.*` / `vendor=example` 判为 PASS，也不得用 unsigned HAP 代替安装验证。
-- `spec/execution/stage0-environment.json` 必须记录 `source_bundle_id`、`target_bundle_name` 和 `signing_profile_bundle_name`，三者不一致时保持 BLOCKED。
+- `spec/execution/stage0-environment.json` 必须记录 `source_bundle_id`、`target_bundle_name` 和 `signing_profile_bundle_name`。若开发者在初始化时明确批准不同的鸿蒙包名，使用已确认配置中的 `target_bundle_id` 校验鸿蒙应用和签名描述，并保留原 iOS 包名与批准的目标包名。
 
 ### 非阻断策略
 

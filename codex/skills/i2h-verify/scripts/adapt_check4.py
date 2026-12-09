@@ -2,12 +2,17 @@
 """
 CHECK-4 参数适配脚本
 
-将 iOS 项目参数适配为 arkts-ut-verifier 可接受的格式
+提供 iOS 源测试文件统计和兼容参数元数据。
 """
 import json
-import sys
 from pathlib import Path
 from typing import Dict
+
+
+LEGACY_GENERATOR_DISABLED = (
+    "旧版 CHECK-4 脚本生成已停用。请按 i2h-verify 的 CHECK-4 指引，"
+    "使用已安装的 Python 工具和签名 Hypium 测试 HAP。"
+)
 
 
 class Check4Adapter:
@@ -58,66 +63,8 @@ class Check4Adapter:
         return params
 
     def generate_call_script(self, mode: str = 'verify_fix', output_file: str = None) -> str:
-        """
-        生成 arkts-ut-verifier 调用脚本
-
-        Args:
-            mode: 验证模式
-            output_file: 输出脚本文件路径
-
-        Returns:
-            脚本内容
-        """
-        params = self.adapt_params(mode)
-
-        script = f"""#!/bin/bash
-#
-# CHECK-4 单元测试调用脚本
-# 自动生成 - 请勿手动编辑
-#
-
-set -e
-
-# 设置环境变量
-export UT_ANDROID_ORACLE=off
-export IOS_MODE=true
-
-# 调用 arkts-ut-verifier
-echo "🧪 开始 CHECK-4 单元测试验证..."
-
-# 检查 arkts-ut-verifier 是否可用
-if ! command -v arkts-ut-verifier &> /dev/null; then
-    echo "❌ 错误: arkts-ut-verifier 未安装或不在 PATH 中"
-    exit 1
-fi
-
-# 执行验证
-arkts-ut-verifier \\
-    --ios-source-root "{params['ios_source_root']}" \\
-    --harmonyos-root "{params['harmonyos_root']}" \\
-    --mode {params['mode']} \\
-    --skip-oracle \\
-    --test-framework xctest \\
-    --out "{params['out']}"
-
-EXIT_CODE=$?
-
-if [ $EXIT_CODE -eq 0 ]; then
-    echo "✅ CHECK-4 单元测试验证完成"
-else
-    echo "❌ CHECK-4 单元测试验证失败"
-fi
-
-exit $EXIT_CODE
-"""
-
-        if output_file:
-            with open(output_file, 'w') as f:
-                f.write(script)
-            import os
-            os.chmod(output_file, 0o755)
-
-        return script
+        """Reject calls to the retired shell generator before any output is written."""
+        raise ValueError(LEGACY_GENERATOR_DISABLED)
 
     def check_ios_tests(self) -> Dict:
         """
@@ -173,47 +120,18 @@ exit $EXIT_CODE
 - **验证模式**: {params['mode']}
 - **跳过 Oracle**: {params['skip_oracle']}
 
-## 环境变量
+## CHECK-4 执行入口
 
-```bash
-export UT_ANDROID_ORACLE=off
-export IOS_MODE=true
-```
+本摘要只报告 iOS 源测试和兼容元数据。XCTest 提供源端证据，HarmonyOS 目标使用签名 Hypium 测试 HAP。
 
-## 调用方式
+在已安装技能目录的 arkts-ut-verifier/scripts 中使用 Python 命令：
 
-### 方式 1: 使用生成的脚本
+1. 使用 feature_inputs.py --project-root <根目录> 和 ac_inputs.py --feature-file <主规格> --feature-id <ID> 生成测试输入。
+2. 使用 generation_inventory.py --feature-inputs <清单> --registered-ids <ID数组> 核对生成记录和实际注册清单。
+3. 用签名 HAP 在选定设备实跑后，使用 hypium_results.py parse --log <原始日志> --expected-ids <ID数组> 解析结果，再用 hypium_results.py metrics --input <指标输入> 统计结果。
+4. 使用 i2h-plan/scripts/acceptance_plan.py evaluate-hypium --draft <AC绑定> --run <回执> --signed-hap <应用HAP> --signed-test-hap <测试HAP> --device <ID> 复核现有证据。
 
-```bash
-bash scripts/run_check4.sh
-```
-
-### 方式 2: 直接调用（如果 arkts-ut-verifier 支持）
-
-```bash
-arkts-ut-verifier \\
-    --ios-source-root {params['ios_source_root']} \\
-    --harmonyos-root {params['harmonyos_root']} \\
-    --mode {params['mode']} \\
-    --skip-oracle \\
-    --test-framework xctest
-```
-
-## 限制说明
-
-由于跳过 Android Oracle 采集，存在以下限制：
-
-1. **测试用例需要手动编写或基于 Spec**
-   - 不自动从 iOS 源码生成测试
-   - 依赖 Spec 的验收标准
-
-2. **以 Spec 为准（而非 iOS 实际行为）**
-   - 功能预期来自 Spec
-   - 需要确保 Spec 准确反映需求
-
-3. **XCTest 框架识别**
-   - 需要识别 XCTest 测试语法
-   - 映射到 ArkTS 测试框架
+旧 --generate-script 入口退出 2。完整执行条件见 i2h-verify 的 CHECK-4 指引。
 
 ## 状态判定
 
@@ -242,7 +160,7 @@ def main():
                        choices=['verify_fix', 'verify_only'],
                        help='验证模式 (默认: verify_fix)')
     parser.add_argument('--generate-script', metavar='FILE',
-                       help='生成调用脚本到指定文件')
+                       help='已停用的旧参数，指定后退出 2')
     parser.add_argument('--check-tests', action='store_true',
                        help='检查 iOS 测试文件')
     parser.add_argument('--summary', action='store_true',
@@ -251,6 +169,8 @@ def main():
                        help='JSON 格式输出')
 
     args = parser.parse_args()
+    if args.generate_script is not None:
+        parser.error(LEGACY_GENERATOR_DISABLED)
 
     adapter = Check4Adapter(args.ios_root, args.harmonyos_root)
 
@@ -263,10 +183,6 @@ def main():
             print(f"  单元测试: {len(test_info['unit_tests'])}")
             print(f"  UI 测试: {len(test_info['ui_tests'])}")
             print(f"  总计: {test_info['total']}")
-
-    elif args.generate_script:
-        script = adapter.generate_call_script(args.mode, args.generate_script)
-        print(f"✅ 脚本已生成: {args.generate_script}")
 
     elif args.summary:
         summary = adapter.generate_summary()

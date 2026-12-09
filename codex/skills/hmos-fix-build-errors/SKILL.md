@@ -1,19 +1,17 @@
 ---
 name: hmos-fix-build-errors
-description: Build a HarmonyOS project via CLI and automatically fix compile errors in a loop until the build succeeds. Handles ArkTS V2 errors (@ComponentV2/@Local/@Param/@Event/@Once/@Provider/@Consumer/@Monitor/@Computed/@ObservedV2/@Trace/AppStorageV2/PersistenceV2) as well as legacy V1 (@Component/@State/@Prop/@Link/@Provide/@Consume/@Observed/@ObjectLink/@StorageLink/@StorageProp/@Watch). Default unsigned HAP; pass --signed to build a signed HAP (signing config must already exist in the project's build-profile.json5).
+description: Build a HarmonyOS project from the CLI and fix ArkTS V1/V2 compiler errors until it builds. 用于编译失败与自动构建修复。Default unsigned HAP; --signed uses existing build-profile signing configuration.
 metadata:
   type: tool
   domain: engineering
 ---
 # HarmonyOS Auto Build & Fix
 
-## 调用参数与工具边界（原 Claude Code frontmatter 迁移）
-
-> 下列参数格式与操作边界由已移除的 frontmatter 字段迁移而来，在此以 body 指引形式保留、作为行为约束遵守。
+## 调用约定（原 Claude Code frontmatter 迁移）
 
 - **参数格式**：`<harmonyos-project-path> <deveco-studio-path> [--signed] [--build-only]`
-  - 参数按位置从调用方提示词中获取（Codex 无 slash-command 参数注入，调用时在提示词中依序给出）
-- **允许的操作类型**（作为行为约束遵守、非硬性权限）：子代理派发、读取文件、写文件、编辑文件、通配搜索、内容检索、执行 shell。
+  - 从用户请求中读取参数和选项。
+- **流程使用的操作**：子代理派发、读取文件、写文件、编辑文件、通配搜索、内容检索、执行 shell。权限与审批遵循当前 Codex 会话。
 
 Automatically build a HarmonyOS NEXT project from the command line, parse compile errors, fix them, and retry — repeating until the build succeeds.
 

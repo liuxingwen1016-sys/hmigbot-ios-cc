@@ -117,14 +117,14 @@ App (根入口)
 
 ### 状态管理模式统计
 
-| 模式 | iOS 包装器 | 使用次数 | HarmonyOS 映射 |
+| 模式 | iOS 包装器 | 使用次数 | HarmonyOS 设计约束 |
 |------|-----------|---------|---------------|
-| 局部状态 | `@State` | 23 | `@State` |
-| 双向绑定 | `@Binding` | 12 | `@Link` |
-| 对象观察 | `@ObservedObject` | 5 | `@ObjectLink` |
-| 对象所有权 | `@StateObject` | 3 | `@State` + `@Observed` |
-| 环境注入 | `@EnvironmentObject` | 2 | `@Provide` / `@Consume` |
-| 持久化状态 | `@AppStorage` | 4 | `@StorageLink` |
+| 局部状态 | `@State` | {实际发现场景} | 由现有目标状态模型承接，保留初值和生命周期 |
+| 双向绑定 | `@Binding` | {实际发现场景} | 记录真值所有者、读取和回写路径，按现有 V1/V2 模型选公开接口 |
+| 对象观察 | `@ObservedObject` | {实际发现场景} | 记录外部对象提供者和触发界面更新的属性 |
+| 对象所有权 | `@StateObject` | {实际发现场景} | 记录创建时机、保有范围和销毁行为 |
+| 环境注入 | `@EnvironmentObject` | {实际发现场景} | 记录提供者、注入边界及实际消费者 |
+| 持久化状态 | `@AppStorage` | {实际发现场景} | 记录键、初值、持久化范围和刷新需求 |
 
 ### 全局数据存储
 

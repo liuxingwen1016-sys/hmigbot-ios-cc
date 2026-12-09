@@ -193,18 +193,11 @@ spec/execution/briefs/
 - app.color.text_secondary (iOS: textSecondary)
 ```
 
-2. **调用资源 sweep**:
+2. 按已批准的资源映射补齐或登记缺件，随后检查 SVG。
 ```bash
-python3 scripts/sweep_resources.py \
-  --project-root . \
-  --ios-root <ios_path> \
-  --missing-list <list_file>
+python3 "${CODEX_PLUGIN_ROOT:-.agents}/skills/i2h-execute/scripts/sweep_resources.py" \
+  --project-root . --all-svg --output-json spec/execution/svg-audit.json
 ```
-
-3. **资源 sweep 自动转换**:
-- 读取 iOS 资源
-- 转换为 HarmonyOS 格式
-- 写入 `entry/src/main/resources/`
 
 
 ## §4 编译与验证
@@ -221,10 +214,7 @@ python3 scripts/sweep_resources.py \
 
 **不在 worker 内部编译**，由主线程统一调用：
 
-```bash
-# 调用 hmos-builder skill
-# Codex skill call: `$hmos-builder`（读取 `.agents/skills/hmos-builder/SKILL.md` 并按其执行），参数：`--caller i2h-execute --stage-hint <hint> --round 1`
-```
+派发 `hmos-builder` 角色，传入 `CALLER=i2h-execute`、`STAGE_HINT=<hint>`、`ROUND=1` 和当前工程根目录。
 
 ### 4.3 结构审计
 
@@ -296,22 +286,22 @@ python3 scripts/sweep_resources.py \
 
 ### 6.2 生命周期映射
 
-| iOS 生命周期 | HarmonyOS 生命周期 |
+| iOS 生命周期 | HarmonyOS 迁移判据 |
 |------------|-------------------|
-| `viewDidLoad` | `aboutToAppear` |
-| `viewWillAppear` | `onPageShow` |
-| `viewDidAppear` | `onPageShow`（延迟） |
-| `viewWillDisappear` | `onPageHide` |
-| `viewDidDisappear` | `onPageHide`（延迟） |
+| `viewDidLoad` | 明确一次初始化的 owner，对实际组件创建路径验证重建与重复进入 |
+| `viewWillAppear` / `viewDidAppear` | 按普通页面、NavDestination 或模态宿主选择对应事件，保留源端可见前后的副作用时机 |
+| `viewWillDisappear` / `viewDidDisappear` | 核对隐藏、回收和销毁的不同阶段，按真实所有权做暂停、取消或清理 |
 
 ### 6.3 状态管理映射
 
-| iOS 模式 | HarmonyOS 模式 |
+| iOS 模式 | HarmonyOS 选择依据 |
 |---------|---------------|
-| `@State` / `@Published` | `@Trace` (ObservedV2) |
-| `@Binding` | `@Param` |
-| `@ObservedObject` | `@ObservedV2 class` |
-| `@EnvironmentObject` | `@Provider` + `@Consumer` |
+| `@State` / `@StateObject` | 确定 owner 和重建时机。V1 可用 `@State`，V2 局部所有权可用 `@Local`。对象属性观察另行核对。 |
+| `@Binding` | V1 `@Link` 或 V2 `@Param` + `@Event` 等受控读写接口，验证上下行刷新 |
+| `@ObservedObject` / `@Published` | 确定外部对象的创建者和观察深度。V1 核对 `@Observed` / `@Track`，V2 核对 `@ObservedV2` / `@Trace`。 |
+| `@EnvironmentObject` | 保留注入作用域和覆盖关系，按目标版本核对 `@Provide` / `@Consume` 或 `@Provider` / `@Consumer` |
+
+派发包内 `migration_review` 记录本单元实际命中的源码锚点和复验建议。验收项以已批准 Plan 为准。
 
 
 ## §7 ArkTS 严格模式规则

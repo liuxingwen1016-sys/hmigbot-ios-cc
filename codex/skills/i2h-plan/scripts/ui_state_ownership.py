@@ -12,6 +12,19 @@ from typing import Any
 def review(project_root: str | Path, inventory: dict[str, Any]) -> dict[str, Any]:
     errors: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
+    source_report = None
+    if inventory.get("source_authoritative_handoff") or any(
+            isinstance(unit, dict) and any(isinstance(state, dict) and state.get("arrival_mode") == "source_only"
+                                          for state in unit.get("required_states", []))
+            for unit in inventory.get("units", [])):
+        try:
+            skills = Path(__file__).resolve().parents[2]
+            for folder in (skills / "i2h-spec/scripts", skills / "i2h-execute/scripts"):
+                if str(folder) not in sys.path: sys.path.insert(0, str(folder))
+            from lib.ios_inventory_resolution import source_authoritative_context
+            source_report = source_authoritative_context(Path(project_root), inventory)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            errors.append({"code": "SOURCE_AUTHORITATIVE_OWNERSHIP_INVALID", "detail": str(exc)})
     # A state id is scoped to the page/component that owns it.  ``default`` is
     # intentionally common across every page produced by the source-driven
     # draft, so treating ``(state_id, responsibility)`` as a global key makes
@@ -38,7 +51,18 @@ def review(project_root: str | Path, inventory: dict[str, Any]) -> dict[str, Any
                 errors.append({"code": "DUPLICATE_CONTENT_OWNERSHIP", "state_id": state_id, "owners": [owners[key], unit_id]})
             else:
                 owners[key] = str(unit_id)
-            if state.get("arrival_mode") not in {"formal", "preview", "behavior"}:
+            if state.get("arrival_mode") == "source_only" and source_report is not None:
+                try:
+                    from lib.ios_inventory_resolution import reviewed_page_contract_proof
+                    expected = reviewed_page_contract_proof(Path(project_root), inventory, unit, state_id, report=source_report)
+                    proofs = [row for row in unit.get("input_alternatives", []) if row.get("state_id") == state_id]
+                    from lib.ios_inventory_resolution import _contract_digest
+                    if _contract_digest(proofs) != _contract_digest([expected]):
+                        raise ValueError("source-only ownership lost its exact reviewed page proof")
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    errors.append({"code": "SOURCE_ONLY_OWNERSHIP_PROOF_INVALID", "unit_id": unit_id,
+                                   "state_id": state_id, "detail": str(exc)})
+            elif state.get("arrival_mode") not in {"formal", "preview", "behavior"}:
                 errors.append({"code": "ARRIVAL_MODE_INVALID", "unit_id": unit_id, "state_id": state_id})
     if inventory.get("scope", "full_ui") == "full_ui" and not inventory.get("verification_states"):
         warnings.append({"code": "VERIFICATION_STATES_EMPTY", "message": "full_ui inventory has no composition verification states yet"})

@@ -1,16 +1,16 @@
 ---
 name: arkts-ui-alignment
-description: 将 Android UI 设计迁移到 ArkTS/HarmonyOS 的等价实现。当用户需要匹配 Android Material Design 视觉效果、把 Android 布局/控件映射到 ArkTS 等价物（含 SymbolGlyph 图标体系、颜色/间距/字号对齐）时触发。即使只说"还原这个安卓界面""图标怎么对应"也应触发。不适用于 ArkTS 原创组件设计（用 arkts-component-builder）。
+description: 将 iOS UI 设计迁移到 ArkTS/HarmonyOS 的等价实现。当用户需要匹配实际 iOS 原生或自定义视觉效果、把 iOS 布局/控件映射到 ArkTS 等价物（含 SymbolGlyph 图标体系、颜色/间距/字号对齐）时触发。即使只说"还原这个iOS界面""图标怎么对应"也应触发。不适用于 ArkTS 原创组件设计（用 arkts-component-builder）。
 metadata:
   type: domain
   domain: ui
   tags:
   - ui
-  - android-migration
+  - ios-migration
   - symbolglyph
   - material-design
 ---
-# ArkTS UI Alignment — Android UI 迁移对齐
+# ArkTS UI Alignment — iOS UI 迁移对齐
 
 ## API 版本
 
@@ -24,50 +24,26 @@ metadata:
 
 ---
 
-## 生成约定：本项目锁 ArkUI V2
+## 生成约定
 
-本 skill 的产物是**可运行的迁移页面**，一律用 **ArkUI V2** 声明式外壳（本 skill 讲的是视觉/控件对齐，不改这条）：
-
-- 页面 struct = `@Entry @ComponentV2`（**不是** `@Component`）；状态用 `@Local`/`@Param`/`@Once`/`@Event`/`@Monitor`/`@Provider`/`@Consumer`（**绝不**用 V1 的 `@State`/`@Prop`/`@Link`/`@Watch`/`@Provide`/`@Consume`）。
-- 本文档下方示例若出现 V1 装饰器，一律按 V2 改写；**映射/颜色/symbol/间距等对齐事实不变，只换装饰器外壳**。
-
-```typescript
-@Entry
-@ComponentV2
-struct Index {
-  @Local selected: string = ''
-  build() { /* 迁移后的 UI */ }
-}
-```
+先读当前 [iOS 执行阶段](../i2h-execute/SKILL.md) 和 [原生样式配方](../i2h-execute/references/ios-style-recipes.md)。复用已批准的页面宿主、最低运行 API 和项目的 ArkUI V1/V2 状态模型。局部样式从源声明、同态原图原树和已有资源确定，编译与原生取证分别记录。
 
 ---
 
-## Android → ArkTS 组件映射表
+## iOS → ArkTS 组件映射表
 
-| Android 元素 | ArkTS 组件 | 备注 |
+| iOS 元素 | ArkTS 组件 | 备注 |
 |-------------|-----------|------|
-| `BottomNavigationView` | 自定义 `Row` + `@Builder tabBarItem` | 不用 `Tabs` 在 Navigation 内部 |
-| `BottomSheetDialogFragment` | `NavDestination` (全屏) 或 `Sheet` | 视需求选择 |
-| `DrawerLayout` | `SideBarContainer` | 侧边栏 |
-| `RecyclerView` | `List` + `LazyForEach` | 虚拟列表 |
-| `ViewPager2` | `Swiper` | 翻页 |
-| `CoordinatorLayout` | `Stack` + 自定义手势 | 需手动实现 |
-| `CardView` | `Column` + `borderRadius` + `shadow` | 卡片 |
-| `FloatingActionButton` | `Button` + 绝对定位 | FAB |
-| `ProgressBar` (Linear) | `Progress({ type: ProgressType.Linear })` | 进度条 |
-| `ProgressBar` (Circular) | `Progress({ type: ProgressType.Ring })` | 进度环 |
-| `Toolbar` / `ActionBar` | `NavDestination` 标题栏 | 自动 |
-| `AlertDialog` | `getUIContext().getPromptAction().showDialog()` 或 CustomDialog | 弹窗（全局 `AlertDialog.show` 已废弃） |
-| `PopupMenu` | `Menu` + `MenuItem` | 菜单 |
-| `Snackbar` | `getUIContext().getPromptAction().showToast()` | 轻提示（全局 `promptAction.*` 已废弃） |
-| `ImageView` + Glide | `Image(url)` 或 `@ohos/imageknife` | 图片加载 |
-| `EditText` | `TextInput` / `TextArea`(多行) | 输入框 |
-| `CheckBox` | `Checkbox` | 多选 |
-| `RadioButton` + `RadioGroup` | `Radio`(同 group) | 单选 |
-| `Switch` / `SwitchCompat` | `Toggle({ type: ToggleType.Switch })` | 开关 |
-| `SeekBar` | `Slider` | 滑块 |
-| `Spinner` | `Select` | 下拉选择 |
-| `SwipeRefreshLayout` | `Refresh` | 下拉刷新 |
+| SwiftUI TabView / UITabBarController | Tabs 或经批准的 tab shell | 保留独立栈、选中态与返回 |
+| sheet / UIKit present 模态 | bindSheet / 内容覆盖 / 自定义弹层候选 | 依实际展示/关闭行为选择 |
+| SwiftUI List / UITableView / UICollectionView | List / LazyForEach | 保留数据源与稳定身份 |
+| SwiftUI Grid / UIKit collection layout | Grid / 组合布局 | 依实际约束 |
+| SwiftUI Text / UILabel | Text / Span | 本地化、样式、截断 |
+| TextField / SecureField / UITextField | TextInput / TextArea | 绑定、焦点、提交、安全输入 |
+| Image / UIImageView | Image / 已批准符号替代 | 实际资源、布局与 scale |
+| Toggle / UISwitch | Toggle | 原状态与副作用 |
+| Slider / UISlider | Slider | 连续更新与提交分开 |
+| Menu / UIMenu | Menu / 自定义菜单 | 真实动作与状态 |
 
 > 详细映射 + 代码示例见 `references/layout-mapping.md`
 
@@ -118,32 +94,15 @@ SymbolGlyph($r('sys.symbol.play_fill'))
   .fontColor(this.isActive ? [Color.Black] : ['#99182431'])
 ```
 
-**铁律**：
-- 统一使用 `SymbolGlyph`；**绝不**把 Unicode emoji 或符号字（`♂` `♀` `✓` `★` 等）塞进 `Text` 当图标——那破坏视觉对齐、不是图标
-- `fontColor` 参数是**数组**：`[Color.Black]` 不是 `Color.Black`
-- **只用上方已验证清单里的名字**。图标不在清单时**按序回退**：① 清单里**语义最近的合法 symbol**（人物/性别→`person`/`person_fill`/`person_2`、搜索→`magnifyingglass`、分享→`paperplane`）→ ② 确需精确图形且工程自带矢量图才用 `Image` → ③ **绝不** emoji/Unicode 符号字，**绝不**凭猜发未验证 `sys.symbol.*`（编译必报 `Unknown resource name` 致整页失败；"先标 `[待验证]` 再发"挡不住）。
-- ⚠️ 系统库**无**专用性别符号（`male`/`female`/`person_badge`/`figure_stand` probe 实证不存在）→ 性别男/女一律用通用 `person`/`person_2`（区分靠右侧文字标签），**别**回退 `Text('♂'/'♀')`。
+### 图标来源
 
-### `ohos_` 前缀命名空间（HarmonyOS 原生图标）
-
-除上面的裸名（源自 SF Symbols 命名体系）外，系统还预置一小撮 **`ohos_` 前缀**的鸿蒙原生图标。编译验证存在的有：`ohos_wifi` `ohos_lock` `ohos_trash` `ohos_star` `ohos_photo` `ohos_mic`。某些图标两种形并存（如 `wifi` 与 `ohos_wifi` 都可用）。**绝大多数常见动作没有 ohos_ 形**（`ohos_add`/`ohos_delete`/`ohos_settings`/`ohos_share`/`ohos_search`… 全部**不存在**，仍用裸名）。规则同上：**只用编译验证过的 `ohos_` 名**，不要凭猜造 `ohos_xxx`。遇到鸿蒙系统设置类页面的原生图标（WiFi/锁/相册等）可优先考虑对应 `ohos_` 名。
+优先复用源工程已有且已批准的图像资源。源使用系统符号时，核对目标 SDK 的符号、轮廓、填充、笔画、可见尺寸和选中态。可用候选需通过当前 SDK 与实拍检查。源图标无法匹配时保留差异。符号颜色参数采用数组。
 
 ---
 
-## 颜色系统映射
+## 颜色和字号
 
-| Material 语义 | HarmonyOS 色值 | 用途 |
-|-------------|---------------|------|
-| primaryColor | `#007DFF` | 品牌蓝、主操作按钮 |
-| surface | `#FAFAFA` | 卡片/面板背景 |
-| background | `#FFFFFF` | 页面背景 |
-| onSurface | `#182431` | 深色主文字 |
-| onSurfaceVariant | `#99182431` | 次要文字（60% 不透明度） |
-| divider | `#E0E0E0` | 分割线 |
-| error | `#E84026` | 错误提示 |
-| disabled | `#66182431` | 禁用态文字 |
-| overlay | `#1A000000` | 蒙层/阴影（10% 黑） |
-| pillBg | `#1F000000` | 药丸指示器背景（12% 黑） |
+逐角色绑定 SwiftUI/UIKit 明确值或源颜色资源，保留浅深色、alpha 和原字号语义。输入正文与占位分开。系统色、继承样式及当前 SDK 默认值要结合原生状态确认。源码不能解析颜色时使用已批准原图的取色结果和相应误差标准。
 
 ### 系统颜色资源
 
@@ -158,7 +117,7 @@ $r('sys.color.ohos_id_color_background')       // 背景色
 
 ## 间距系统
 
-采用 **4vp 基数**，保持视觉一致性：
+尺寸优先取源码与目标容器约束，固定值沿用已确认的坐标投影。下面是无源规格的独立样例刻度。
 
 | 级别 | 值 | 用途 |
 |------|---|------|
@@ -180,48 +139,9 @@ Row() { ... }
 
 ## Tab 栏方案
 
-> **先分清两种 Tab，别一刀切**：下面"别把 `Tabs` 放进 `Navigation`"的告诫**只针对底部主导航 + Navigation 路由**这一种场景。**顶部分段切换（Android `TabLayout` + `ViewPager2`，不在 Navigation 内）应直接用原生 `Tabs`**，不要手搓 `Row` 页签 + `Swiper` 同步（那是回避、还原度差）：
->
-> ```typescript
-> Tabs({ barPosition: BarPosition.Start, index: this.idx }) {
->   TabContent() { FirstPage() }.tabBar('推荐')
->   TabContent() { SecondPage() }.tabBar('关注')
-> }
-> .onChange((i: number) => { this.idx = i })   // 点击/滑动双向同步由 Tabs 自带，无需自管手势
-> ```
->
-> 顶部三段式/中部分类 Tab = `Tabs({barPosition: BarPosition.Start}) + TabContent().tabBar(...)`；横向滚动多 Tab 加 `.barMode(BarMode.Scrollable)`。
+原生悬浮底部标签栏用 [arkts-floating-tabbar](../arkts-floating-tabbar/SKILL.md)。通过原图、原生树和行为确定浮层归属，保留原页签导航栈、实际选中态及底部避让。当前原生与兼容实现的选择由 [已批准的 Tab 规格](../i2h-execute/references/ios-floating-tabbar.md) 决定。
 
-### 问题：Tabs 在 Navigation 内部
-
-`Tabs` 放在 `Navigation` 内部时，`NavDestination` 子页面会覆盖整个区域（包括 Tab 栏）。
-
-### 解决方案：自定义 Tab 栏放在 Navigation 外部
-
-```typescript
-Column() {
-  // 内容区（Navigation 占满剩余空间）
-  Navigation(this.navPathStack) {
-    // Tab 内容根据 currentTabIndex 切换
-    if (this.currentTabIndex === 0) { HomeComponent() }
-    else if (this.currentTabIndex === 1) { QueueComponent() }
-    // ...
-  }
-  .navDestination(this.routerMap)
-  .mode(NavigationMode.Stack)
-  .layoutWeight(1)
-
-  // MiniPlayer（Navigation 外部，不被覆盖）
-  if (this.isPlayerVisible && !this.isFullPlayerVisible) {
-    MiniPlayerArea()
-  }
-
-  // 自定义 Tab 栏（Navigation 外部，不被覆盖）
-  if (!this.isFullPlayerVisible) {
-    CustomTabBar()
-  }
-}
-```
+源为顶部单选分段时用 [ios-ui-segmented-control](../ios-ui-segmented-control/SKILL.md)。源为分页时保留真实滑动、指示器与选择状态。
 
 ---
 
@@ -313,30 +233,20 @@ SymbolGlyph($r('sys.symbol.tray_arrow_down'))
 SymbolGlyph($r('sys.symbol.envelope'))
 ```
 
-### 3. Tabs 在 Navigation 内部
-```typescript
-// ❌ NavDestination 会覆盖 Tab 栏
-Navigation() {
-  Tabs() { ... }  // Tab 栏被子页面覆盖
-}
+### 3. 浮动标签栏遮挡或断开导航
 
-// ✓ Tab 栏放在 Navigation 外部
-Column() {
-  Navigation() { ... }.layoutWeight(1)
-  CustomTabBar()  // 始终可见
-}
-```
+从源记录推入详情、弹层打开、返回和切换时的标签栏可见性。按当前悬浮栏配方选择实际宿主，共享标签栏由根容器持有。用原生树确认可点区域与正文安全区，实拍对照遮挡和已选外观。
 
 ---
 
 ## 生成检查清单
 
-- [ ] Android 组件已查对照表找到 ArkTS 等价物
-- [ ] 图标统一使用 SymbolGlyph（不使用 emoji）
+- [ ] iOS 组件已查对照表找到 ArkTS 等价物
+- [ ] 核对源图标资源、可见轮廓、尺寸和状态变体
 - [ ] Symbol 名称来自已验证清单
-- [ ] 颜色使用 HarmonyOS 色值映射
-- [ ] 间距使用 4vp 基数
-- [ ] Tab 栏放在 Navigation 外部
+- [ ] 服从源颜色、字体、占位及主题规则
+- [ ] 核对源外框、容器尺寸提案、内边距及对齐
+- [ ] 核对标签栏宿主、选中状态、独立导航栈及安全区
 - [ ] 封面图有 fallback 占位
 - [ ] 没有使用 `any` 类型
 - [ ] 导入使用 `@kit.*` 格式
@@ -360,6 +270,6 @@ Column() {
 
 ## References
 
-- `references/layout-mapping.md` — Android→ArkTS 组件映射详细版 + 代码示例 + 单位转换
+- `references/layout-mapping.md` — iOS→ArkTS 组件映射详细版 + 代码示例 + 单位转换
 - `references/visual-patterns.md` — 药丸 Tab 栏 + 封面 fallback + MiniPlayer + SymbolGlyph + 阴影卡片
 - 遇到版本兼容性或其他不确定的 ArkTS 知识点，参阅 **arkts-knowledge-verifier** skill

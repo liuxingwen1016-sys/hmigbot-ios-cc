@@ -63,7 +63,7 @@ class TemplateMapper:
         arkts_code = self._convert_views(body_source, warnings, todos)
 
         # 2. 转换修饰符
-        arkts_code = self._convert_modifiers(arkts_code, warnings)
+        arkts_code = self._convert_modifiers(arkts_code, warnings, todos)
 
         # 3. 转换颜色
         arkts_code = self._convert_colors(arkts_code)
@@ -92,24 +92,37 @@ class TemplateMapper:
             # 简单替换 View 名称
             # VStack → Column
             pattern = r'\b' + swiftui_view + r'\b'
-            result = re.sub(pattern, arkui_view, result)
+            result, replaced = re.subn(pattern, arkui_view, result)
 
             # 处理复杂映射
-            if mapping.get('complexity', 0) >= 2:
+            if replaced and mapping.get('complexity', 0) >= 2:
                 todos.append(f"Review {swiftui_view} → {arkui_view} conversion")
 
         return result
 
-    def _convert_modifiers(self, source: str, warnings: List[str]) -> str:
+    def _convert_modifiers(self, source: str, warnings: List[str], todos: List[str]) -> str:
         """转换修饰符"""
-        result = source
+        def literal_frame(match):
+            dimensions = [re.fullmatch(r"\s*(width|height)\s*:\s*(\d+(?:\.\d+)?)\s*", argument)
+                          for argument in match[1].split(',')]
+            if not all(dimensions) or len({part[1] for part in dimensions}) != len(dimensions):
+                return match[0]
+            return ''.join(f'.{part[1]}({part[2]})' for part in dimensions)
+
+        result = re.sub(r"\.frame\s*\(([^()]*)\)", literal_frame, source)
+        palette = '|'.join(re.escape('Color' + name) for name in self.mappings['colors'])
+        if palette:
+            result = re.sub(r"\.background\(\s*(" + palette + r")\s*\)", r".backgroundColor(\1)", result)
+        for name in sorted(set(re.findall(r"\.(frame|background|clipShape|overlay|layoutPriority|fixedSize)\s*\(",
+                                          result))):
+            todos.append(f'Review SwiftUI {name} using its actual layout, order and target SDK')
 
         for swiftui_mod, arkui_mod in self.mappings['modifiers'].items():
-            if isinstance(arkui_mod, list):
-                # 一对多映射（例如 .font(.title) → [.fontSize(), .fontWeight()]）
-                # 这里简化处理，只用第一个
+            if isinstance(arkui_mod, list) and swiftui_mod in result:
                 warnings.append(f"Modifier {swiftui_mod} expanded to multiple modifiers")
-                arkui_mod = arkui_mod[0]
+                arkui_mod = ''.join(arkui_mod)
+            elif isinstance(arkui_mod, list):
+                continue
 
             # 转义特殊字符
             pattern = re.escape(swiftui_mod)

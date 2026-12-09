@@ -11,7 +11,7 @@ metadata:
   version: 2.0
 ---
 
-> **Codex subagent dispatch convention.** This skill dispatches subagents. In Codex, spawn them with the `spawn_agent` tool and pass `agent_type` = the role name **exactly as written in this skill** — the roles registered under `.codex/agents/*.toml` use the same hyphenated names, so no translation step is involved: `arkts-ui-fixer`, `arkts-ui-test-designer`, `arkts-ui-test-executor`, `arkts-ui-test-generator`, `arkts-ut-fixer`, `hmos-builder`, `i2h-closer`, `i2h-fixer`, `i2h-ios-analyzer`, `i2h-migration-worker`, `i2h-view-converter`. The built-in `general-purpose` agent_type is unchanged. (Claude's `subagent_type` field is written `agent_type` for Codex; `Agent(...)` dispatch calls are `spawn_agent(...)`; there is no `Task` tool in Codex.)
+> Use the host's `spawn_agent` tool for subagent dispatch. For a registered role, pass its name as `agent_type` and include the stage inputs and write scope in the task. Installed role definitions are in `.codex/agents/`: `arkts-ui-fixer`, `arkts-ui-test-designer`, `arkts-ui-test-executor`, `arkts-ui-test-generator`, `arkts-ut-fixer`, `hmos-builder`, `i2h-closer`, `i2h-diagnostic-expert`, `i2h-fixer`, `i2h-ios-analyzer`, `i2h-migration-worker`, `i2h-source-indexer`, `i2h-view-converter`. Use `default` for the built-in generalist. When the host cannot select a role, provide its TOML `developer_instructions` with the task or follow that protocol in the current session.
 
 # i2h-execute
 
@@ -45,9 +45,14 @@ i2h-spec → i2h-plan → i2h-execute（本 skill）
 
 | 文件 | 说明 | 缺失处理 |
 |------|------|---------|
-| `spec/baseline/spec-index.md` | i2h-spec 生成的规格索引 | 提示先运行 `$i2h-spec` |
-| `spec/baseline/plans/execution-plan.md` | i2h-plan 生成的执行计划 | 提示先运行 `$i2h-plan` |
+| `spec/baseline/feature-index.md` | i2h-spec 生成的功能规格索引 | 提示先运行 `$i2h-spec` |
+| `spec/baseline/plans/feature-plan.md` 与 `spec/baseline/plans/ui-plan.md` | i2h-plan 生成的 indexed-v1 执行计划 | 提示先运行 `$i2h-plan` |
 | `spec/baseline/features/` | Feature 详细规格目录 | 提示先运行 `$i2h-spec` |
+
+项目开启 Codex 人工 Plan 审批时，先读取已安装的
+`.migbot/bin/i2h run-pipeline --status`（静态运行使用 `--static-only`）。
+Plan 的 `manual_approval` 和其余检查均通过后才开始代码工作。遇到待审或失效时，
+交由同一运行的人工审批入口处理。
 
 ### 环境检查
 
@@ -59,8 +64,8 @@ i2h-spec → i2h-plan → i2h-execute（本 skill）
 [ -f "build-profile.json5" ] || echo "请先初始化 HarmonyOS 项目"
 
 # 检查必要的 skills 是否可用
-ls -la ~/.agents/migbot/skills/hmos-fix-build-errors/ || echo "缺少编译修复 skill"
-ls -la ~/.agents/migbot/skills/arkts-knowledge-verifier/ || echo "缺少知识验证 skill"
+ls -la .agents/skills/hmos-fix-build-errors/ || echo "缺少编译修复 skill"
+ls -la .agents/skills/arkts-knowledge-verifier/ || echo "缺少知识验证 skill"
 ```
 
 ---
@@ -69,13 +74,15 @@ ls -la ~/.agents/migbot/skills/arkts-knowledge-verifier/ || echo "缺少知识�
 
 ### Step 0.1: 验证工作环境
 
+在创建执行目录、预热或生成代码前，以目标项目为当前目录执行源码预检。
+预检解析配置中的 iOS 路径、检查项目入口文件，并与当前 Spec 和 Plan 中声明的源码根比对。
+命令失败时停止 Execute，按诊断恢复路径或复核上游证据。
+
 ```bash
-# 读取配置
-IOS_PATH=$(grep "ios_project_path" spec/.i2h/config.json | cut -d'"' -f4)
+IOS_PATH=$(.migbot/bin/i2h execute-source) || exit $?
 HOS_PATH=$(pwd)
 DEVECO_PATH="/Applications/DevEco-Studio.app/Contents"
 
-# 验证路径
 echo "iOS 项目: $IOS_PATH"
 echo "HarmonyOS 项目: $HOS_PATH"
 echo "DevEco Studio: $DEVECO_PATH"
@@ -87,14 +94,18 @@ echo "DevEco Studio: $DEVECO_PATH"
 # 创建执行域目录
 mkdir -p spec/execution/{source-understanding,conversion-reports,briefs,autofix-log}
 
-# 创建占位注册表
-cat > spec/execution/placeholder-registry.json << 'EOF'
-{
-  "version": "2.0",
-  "placeholders": [],
-  "last_updated": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-}
-EOF
+# 首次运行时创建占位注册表，续跑保留现有记录。
+python3 - <<'PY'
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+path = Path('spec/execution/placeholder-registry.json')
+if not path.exists():
+    value = {'version': '2.0', 'placeholders': [],
+             'last_updated': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
+    path.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
+PY
 ```
 
 ### Step 0.3: 环境预热（并行后台）
@@ -103,14 +114,14 @@ EOF
 
 启动后台预热任务：
 
-```bash
-# 派发后台 agent 进行环境预热
+```text
+派发后台 agent 进行环境预热：
 spawn_agent({
   description: "Environment prewarm",
   prompt: """
   执行环境预热任务（后台并行，不阻塞主流程）：
   
-  1. 检查 local.properties 中的 hwsdk.dir
+  1. 检查 local.properties 中的 sdk.dir 或 hwsdk.dir
   2. 运行 ohpm install 安装依赖
   3. 预热 hvigor daemon（assembleHap）
   
@@ -124,19 +135,37 @@ spawn_agent({
 ### Step 0.4: 读取执行计划
 
 ```bash
-# 读取 execution-plan.md
-PLAN_FILE="spec/baseline/plans/execution-plan.md"
+# 分别读取功能切片与页面计划。
+FEATURE_PLAN="spec/baseline/plans/feature-plan.md"
+UI_PLAN="spec/baseline/plans/ui-plan.md"
 
 # 提取关键信息
-TOTAL_FEATURES=$(grep -c "^### F-" "$PLAN_FILE")
-TOTAL_PAGES=$(grep "Total pages:" "$PLAN_FILE" | cut -d':' -f2 | tr -d ' ')
+TOTAL_FEATURES=$(grep -c "^## Slice " "$FEATURE_PLAN")
+TOTAL_PAGES=$(grep "Total pages:" "$UI_PLAN" | cut -d':' -f2 | tr -d ' ')
 
 echo "📊 执行计划统计:"
 echo "  - 功能数: $TOTAL_FEATURES"
 echo "  - 页面数: $TOTAL_PAGES"
 ```
 
-### Step 0.5: 冻结 iOS 固定几何 scale（有目标 presentation 时）
+### Step 0.5: 接收 Spec 资源事实
+
+当前索引流程在转换资源前运行只读检查，核对本轮 Spec 摘要、资源索引与批准的 UI 输入。
+
+```bash
+.migbot/bin/i2h execute-inputs || exit $?
+```
+
+只有输出 `PASS` 才按 [Stage 0 资源规则](references/stage-0-resources.md) 和
+[资源事实交接契约](references/resource-facts-handoff.md) 继续。`BLOCKED` 包含具体文件和原因。
+用 `usage.json` 确定选定页面需要的资源，从 `values.json` 读取本地化与字体来源，
+从 `drawables.json` 和 `design-tokens.json` 读取图像与设计事实。将核对后的资源交给
+目标资源转换器，并把未解决项写入执行报告。输入缺失或摘要不一致时先回到 Spec 恢复。
+明确采用历史兼容流程的工程沿用其已确认的资源输入。
+
+[CHECK-3 外观审核方式](references/check3-appearance-modes.md) 说明当前安装版的直接 Codex、可复用 Codex 和离线路线，以及各自的正式输入。
+
+### Step 0.6: 冻结 iOS 固定几何 scale（有目标 presentation 时）
 
 如果执行输入已经记录了目标逻辑宽度和 iOS runtime Accessibility JSON，先生成
 `spec/execution/layout-scale.json`：
@@ -158,6 +187,7 @@ python3 .agents/skills/i2h-execute/scripts/layout_scale.py \
   - 执行目录已创建
   - 环境预热已启动（后台）
   - 执行计划已加载
+  - 本轮适用的资源事实已核对
 ```
 
 创建 `spec/execution/stage0-complete.txt`
@@ -172,7 +202,7 @@ python3 .agents/skills/i2h-execute/scripts/layout_scale.py \
 
 ```bash
 # 读取所有 feature specs
-for feature_file in spec/baseline/features/F-*.md; do
+for feature_file in spec/baseline/features/feat_*.md; do
   feature_id=$(basename "$feature_file" .md)
   
   echo "📖 读取 $feature_id"
@@ -342,7 +372,7 @@ echo "📚 加载 HarmonyOS 专业知识..."
 # Codex skill call: `$arkts-component-builder`（读取 `.agents/skills/arkts-component-builder/SKILL.md` 并按其执行），参数：`mode=get-patterns output=spec/execution/component-patterns.json`
 
 # 3. 加载 HarmonyOS API 规范（可选，如果有对应 skill）
-if [ -f ~/.agents/migbot/skills/hmos-api-reference ]; then
+if [ -f .agents/skills/hmos-api-reference ]; then
 # Codex skill call: `$hmos-api-reference`（读取 `.agents/skills/hmos-api-reference/SKILL.md` 并按其执行），参数：`mode=get-api-specs output=spec/execution/api-specs.json`
 fi
 
@@ -506,6 +536,22 @@ console.log(`✅ 已加载 ${componentPatterns.length} 个组件模式`)
 ```
 
 ### Step 3.2: 按 Feature 生成代码
+
+完整 iOS 运行时迁移使用 [UI 交付契约](references/ui-delivery-contract.md) 管理已批准 schema-2 清单里的页面。主线程先运行 `ui_delivery_inputs.py` 同步并冻结输入，然后为每个必交单元执行 `ui_dispatch.py prepare`。传给页面转换器完整的 `prompt_path` 内容、`dispatch_id`、`packet_sha256` 和该单元的独占输出范围。准备返回 `BLOCKED` 时保留缺项，补齐真实采集或冻结输入后再派发。 如果准备结果同时给出 `conversion_scope=SOURCE_ONLY_BEHAVIOR_GAPS`，且项目已按 Stage 1 根因策略批准带缺口推进，可只在该单元的独占输出范围内先转换。仍按完整状态写报告并归档原 G0，原门禁和验收范围保持严格。
+
+项目启用已批准的 [CHECK-3 对齐义务](references/check3-alignment.md) 后，可先派发详情标题，再独立处理共享底栏。转换器从原派发包读取本单元的产品义务。Verify 使用批准的文字间距测量，完整视觉验收仍核对全部批准状态。
+
+派发包带 `check3_alignment.style_sections` 时，按[逐态 UI 还原规格](references/ios-style-fidelity.md)读取对应 Spec 区段及原图原树，执行材质、图标和布局的实现与首包复核。按工作清单为相关对绑定 Spec 文档摘要，保留完整 S1-V 与 Verify 门禁。
+
+派发包带 `visual_standard` 时，覆盖本单元所有列出的页面状态。窗口所有者统一接入沉浸式状态栏。页面和弹层按原件实现背景、顶部避让及图标变体。用已安装签名包完成[逐态首包自检](references/check3-visual-standard.md#首包与正式-verify)，再补齐全部正式比较。局部批准由 Verify 绑定原始读数与本轮证据。
+
+准备返回 `SOURCE_ONLY` 时，转换器逐态读取包中已批准的 Swift 证明并记录其输入 ID。视觉缺项继续保留。页面转换器在共享接线开始前写出原始组件和 `conversion-reports/<unit_id>.json`，然后执行 `ui_dispatch.py complete`。主线程执行 `stage1_acceptance.py --kind g0` 汇总首次归档。`structural_status=PASS` 时可以装配并执行 `stage1_acceptance.py --kind g1`，归档当前源码和正式宿主接线。其余阻断按回执处理。下面的 Feature 示例负责其他设计产物。冻结清单内的页面只能由其转换器生成，禁止用示例里的通用 `generateUI` 覆盖独占输出或跳过归档。
+
+G1 从工程实际最低兼容版本检查标准 `Tabs.barFloatingStyle`。看到
+`api26_bar_floating_style_unguarded` 时，在启动设备采集前修复对应 ArkTS 调用。
+使用 [运行时兼容规则](references/ui-delivery-contract.md#运行时兼容)，并保留视觉差异的独立验收。
+
+第一个可构建批次接通真实 Ability 和导航根后，立即运行一次 [宿主编译检查点](references/build-loop.md#宿主编译检查点)。共享组件签名或路由注册发生变化的批次在接线完成后复跑。用结构化错误聚合修复本批涉及的共享接口，再继续依赖这些接口的批次。若当前子进程无法编译，先用已启动的宿主编译服务同步取回本批结果。调用 `host_build_checkpoint.py --project-root . --request-build --timeout 90` 并在当前会话读回 0/1/2 结果。编译失败先修复本批，保留日志，重复请求使用新 ID。宿主服务未启动时沿用人工交接。G1 最终构建、签名、安装和设备验收沿用各自的门禁。
 
 **对每个 feature 按优先级顺序生成**:
 
@@ -1141,7 +1187,7 @@ ${componentFiles.map(f => `- ${f}`).join('\n')}
 
 ## 📚 相关文档
 
-- 执行计划: spec/baseline/plans/execution-plan.md
+- UI 计划和功能计划分别位于 `spec/baseline/plans/ui-plan.md` 和 `spec/baseline/plans/feature-plan.md`
 - Stage Briefs: spec/execution/briefs/
 - 修复日志: spec/execution/autofix-log/
 - HarmonyOS 知识库: spec/execution/harmonyos-knowledge.json
@@ -1150,7 +1196,7 @@ ${componentFiles.map(f => `- ${f}`).join('\n')}
 
 **生成时间**: ${new Date().toISOString()}
 **工具版本**: i2h-execute v2.0
-**执行人**: 模型 Opus 5.5
+**执行人**: Codex
 ```
 
 写入 `spec/migration-report.md`
@@ -1167,7 +1213,9 @@ ${componentFiles.map(f => `- ${f}`).join('\n')}
 
 ### Stage 5 完成标记
 
-在生成 Stage 5 marker 前，必须先完成执行覆盖率账本收口。Closer 应将本轮实际执行的
+在生成 Stage 5 marker 前，必须先完成执行覆盖率账本收口。同一包分步实现时，
+按 [收尾契约](references/brief-schemas.md) 生成各步纯 claim 清单并集中合并，再做终检。
+常规收尾继续走下列入口。Closer 应将本轮实际执行的
 packet intent 写入 `spec/execution/writeback/`，然后用确定性脚本展开
 `spec/.i2h/plan-coverage.json` 中对应 packet 的 `requirement_ids` 和 digest，最后运行
 `apply_writeback.py` 生成 `spec/.i2h/impl-claims.json`：
@@ -1180,17 +1228,20 @@ if [ -z "$INTENT" ]; then
 fi
 python3 .agents/skills/i2h-execute/scripts/build_writeback.py "$INTENT" \
   --project-root . \
-  --out spec/execution/writeback/writeback-final.json
+  --out spec/execution/writeback/writeback-final.json &&
 python3 .agents/skills/i2h-execute/scripts/apply_writeback.py \
-  spec/execution/writeback/writeback-final.json --project-root .
-python3 .agents/skills/i2h-execute/scripts/lint_execute_coverage.py .
+  spec/execution/writeback/writeback-final.json --project-root . &&
+python3 .agents/skills/i2h-execute/scripts/lint_execute_coverage.py --project-root . --final
 ```
 
 `impl-claims.json` 缺失、claim 数量不足或 packet digest 不一致时，Stage 5 必须保持
 BLOCKED，不能只写 `stage5-complete.txt`。这条门禁防止生成代码已经落盘但 366 条
 requirement 没有任何可追溯实现声明的情况。
 
-在写入 Stage 5 marker 前，针对 iOS 源码中识别到的系统能力运行确定性平台门禁：
+锁屏卡片和小艺意图窗口按[官方系统入口](./references/official-system-surfaces.md)实施，先按批准 Plan 选择，再检查注册、页面和生命周期。需要权益及实际系统入口的场景按对应设备证据验收。
+
+在写入 Stage 5 marker 前，针对 [Plan 批准的系统能力](../i2h-plan/references/platform-capabilities.md)
+运行确定性平台门禁，并绑定生成的 `capability-gate.json`：
 
 ```bash
 python3 .agents/skills/i2h-execute/scripts/capability_gate.py \
@@ -1198,13 +1249,21 @@ python3 .agents/skills/i2h-execute/scripts/capability_gate.py \
   --output-json spec/execution/capability-gate.json
 ```
 
-该门禁检查 F101 CAMERA/OCR、F102 LiveForm 与通知降级、F103 FormExtension 服务卡片、
-F104 `ohos.ability.shortcuts` metadata 和 `shortcuts.json`。`PARTIAL` 或 `BLOCKED` 必须
-保留具体 capability finding，不能写成 Stage 5 PASS。系统宿主行为仍需真机或模拟器证据，
-静态 profile 通过不能替代添加、刷新和点击回路。
+门禁按 Plan marker 绑定的源锚点、AC 和实现方式检查 OCR、实时活动、共享快照和快捷入口。
+选择通知降级、共享快照或共用路由时检查对应实现和调用。选择原生系统扩展时检查对应扩展。
+已批准清单为空时，绑定当前清单的 `NOT_REQUIRED` 回执。`PARTIAL` 或 `BLOCKED` 时
+保留具体缺项，修复并复跑后再写 Stage 5 marker。系统行为仍由对应设备场景取证。
 
-如果 `spec/baseline/ui-delivery-approved.json` 中包含 `source_obligations`，在写入
-Stage 5 marker 前还必须运行一次确定性的 UI 事实门禁：
+历史工程没有能力清单且适用原 F101–F104 固定范围时，可使用同一命令执行兼容检查。
+其他历史范围根据已批准的范围取证，并记录检查和回执路径。
+
+F101 以已批准清单的源锚点决定相机方式。iOS 使用 `DataScannerViewController` 时交付应用内
+实时预览、帧 OCR、确认和退出清理。单次拍照路径使用 `cameraPicker`。真机分别核对现场已知文字、
+编辑页回读、取消释放和回退路径。详细验收见 [iOS 视觉与系统能力](references/ios-visual-acceptance.md#f101-camera-and-ocr-capability-closure)。
+
+存在 `spec/baseline/ui-delivery-approved.json` 时，在写入 Stage 5 marker 前还必须
+运行一次确定性的 UI 事实门禁。它复查 Base/Slices 后的运行时兼容，即使清单没有
+`source_obligations` 也要运行：
 
 ```bash
 python3 .agents/skills/i2h-execute/scripts/ui_obligation_gate.py \
@@ -1217,8 +1276,18 @@ search 没有退化成首屏内联输入框、Chart 仍保留折线和数据点�
 `.sheet`/`.fullScreenCover` 已绑定到 `bindSheet`/`bindContentCover` 或完整的
 `presentation_fallback` 宿主标记。它也会拒绝以 `★`、`✓`、`→`、`+`、`−` 等
 Unicode/emoji 字符串替代源资源图标，除非文件带有 `symbol_fidelity: approved asset=...`
-映射证据。失败时必须修复产物或保留具体 finding，不能把 prompt 中已声明的 source
+映射证据。批准清单的 `system_symbol_fidelity` 同时检查带源标签的堆叠 Tab、空实星条件分支，独立的图标字号和按钮最小宽高，以及共享主按钮的默认值、调用覆盖与实际资源映射。未选型的主按钮以 `symbol_review_required` 列出。诊断引用对应的 Swift 行。形状、位置和真实点击仍从对应运行态核验。失败时必须修复产物或保留具体 finding，不能把 prompt 中已声明的 source
 obligation 当成已实现。
+
+生成读取随包示例图等源资产的代码时，从冻结的 `resources-inventory.json` 核对源路径和摘要，把资产放进资源读取方的 `src/main/resources/rawfile`。UI 事实门禁检查已经确定的 rawfile 读取名称是否有对应源资产却缺少目标文件。移动或转换资产后，仍需以最终签名包核对资源与实际读取结果。
+
+同一 UI 事实门禁还会扫描全局路由所有权与关系型数据库契约。`RootView` 不能把
+`@ObservedV2` 路由单例降级成未装饰的 `private router`，模态绑定不能直接使用
+`this.router.foo !== null` 等派生表达式；数据库不能把通用 `count(table)` 写死为
+`id` 列，也不能只有 `CREATE TABLE IF NOT EXISTS` 而没有升级迁移。出现
+`observable_state_owner_missing`、`presentation_state_derived_binding`、
+`database_count_assumes_id` 或 `database_migration_missing` 时，Stage 5 必须保持
+BLOCKED，直到生成代码和真实冷启动/覆盖升级路径都有对应修复证据。
 
 如果批准的 iOS UI delivery unit 含有 `needs_immersive_safearea: true`，在写入
 Stage 5 marker 前还必须运行沉浸式安全区四层闭环门禁：
@@ -1231,7 +1300,10 @@ python3 .agents/skills/i2h-execute/scripts/immersive_safearea_gate.py \
 
 门禁会调用 `arkts-structural-closure/scripts/check-fullscreen-immersive-safearea.sh`，
 并要求 L1 `setWindowLayoutFullScreen`、L2 根容器 `expandSafeArea`、L3 全屏页前景
-安全区响应全部有证据。缺少 receipt、receipt 与当前 delivery 不匹配或任一层失败时，
+安全区响应全部有证据。工具同时核对已知的前景布局误用：窗口矩形高度或宽度
+用于数值 padding 前应换算为 vp；同一实际挂载路径共享的 inset 每个边只应用一次。
+检查按状态导入和实际挂载关系定位，独立模态页面可持有自己的前景避让。
+缺少 receipt、receipt 与当前 delivery 不匹配或门禁发现失败时，
 必须保持 Stage 5 BLOCKED，不能通过手写 JSON 或迁移报告声明覆盖。
 
 创建 `spec/execution/stage5-complete.txt` 作为 **schema-2 JSON marker**。
@@ -1239,7 +1311,11 @@ python3 .agents/skills/i2h-execute/scripts/immersive_safearea_gate.py \
 `spec/execution/ui-state-ownership.json` 最终写入后，按照
 [i2h-plan 的 marker-contract.md](../i2h-plan/references/marker-contract.md)
 调用 `marker_contract.write_marker()`，传入 `stage="i2h-execute"`、当前
-`target_input_sha256` 和上述报告/receipt 的实际路径。必须保留
+`target_input_sha256` 和上述报告及回执的实际路径。将适用的
+`spec/execution/ui-obligation-gate.json`、`spec/execution/capability-gate.json`
+和沉浸式门禁回执纳入 artifacts。续跑器核对已绑定回执的决定和摘要。
+完整视觉验收使用批准的 canonical UI 清单时，缺少 UI 义务回执会继续留在 Execute。
+必须保留
 `mode="static-only"` 及报告中的 `DEFERRED` 证据（如果没有真实构建/设备），
 不要创建纯文本完成标记，也不要把 marker 自身作为 artifact。Stage 0–4
 的内部记录可以继续使用各自的执行日志；`$i2h-run` 只消费 Stage 5 的
@@ -1563,7 +1639,7 @@ fi
 
 ### Q1: 为什么需要 Stage 4 编译验证？
 
-**A**: 基于真实项目（Cuike03）发现的问题：
+**A**: 基于真实项目（DemoHarmony）发现的问题：
 - 原版 i2h-execute 生成代码后直接声称完成
 - 实际有 47 个编译错误
 - 用户需要手动修复 60 分钟
@@ -1579,7 +1655,7 @@ fi
 
 ### Q3: 自动修复的成功率如何？
 
-**A**: 基于 Cuike03 项目：
+**A**: 基于 DemoHarmony 项目：
 - 初始错误: 47 个
 - 经过 14 轮修复：全部修复
 - 预期成功率: 90-95%
@@ -1617,6 +1693,24 @@ fi
 `scripts/resource_delta.py` 提供 task-owned OpenHarmony 资源增量的初始化、提交和原子合并。它通过 preimage hash 和锁拒绝并发冲突，默认不替换 `sweep_resources.py`，只有明确声明资源 scope 的任务才可使用。
 ### Stage 0.4 identity/signing preflight
 
-Before changing `AppScope/app.json5`, run `scripts/identity_signing_preflight.py`. It reads the source CFBundleIdentifier when `--source-root` is supplied, the target `bundleName`, and the signing profile's `bundle-info.bundle-name` via `security cms -D`. Write the result to `spec/execution/stage0-environment.json`.
+Before changing `AppScope/app.json5`, run `scripts/identity_signing_preflight.py`. It reads the source CFBundleIdentifier when `--source-root` is supplied, the target `bundleName`, and the signing profile's `bundle-info.bundle-name`. It uses `security cms -D` and falls back to OpenSSL CMS verification when the native decoder cannot read the profile. Profile decoding checks the bundle binding. Build and device receipts establish actual package signing and installation. Write the result to `spec/execution/stage0-environment.json`.
 
-`identity_status=PASS` requires all available identities to match and the target bundle name to be non-template. When the local profile is still bound to a template bundle, keep the deployable template identity and report `identity_signing_pending`. If the target and local profile names match exactly, a signed diagnostic install is allowed for runtime UI/function evidence, while the identity gate remains pending. Signed install stays blocked when target/profile names differ. Never change the target bundle name to the iOS identifier without updating the signing profile as one atomic operation.
+For variable-based or multi-target identities, pass `--source-bundle-id` with the resolved `PRODUCT_BUNDLE_IDENTIFIER` of the selected application target from Xcode build settings. Unresolved or ambiguous source identities keep the identity gate pending.
+
+`identity_status=PASS` requires the non-template HarmonyOS app and profile to match the expected target identity. By default, use the resolved source bundle identifier. When the developer explicitly confirms a different HarmonyOS identifier, record that literal ID as `target_bundle_id` in the confirmed project `.migbot/config.json` at initialization. The preflight retains the resolved iOS identifier and checks the app and profile against the confirmed HarmonyOS identifier. Keep a template-bound profile in `identity_signing_pending`. Signed installation stays blocked when the profile and app identifiers differ. Change the target identifier and signing configuration together.
+
+For existing projects without `target_bundle_id`, a matched app and local profile can support a diagnostic install while the source identity gate is pending. With a confirmed `target_bundle_id`, signed diagnostic installation also requires the app and profile to match that value.
+
+
+## 源码优先交接与最终转换报告
+
+收到显式`SOURCE_READY_RUNTIME_PENDING`交接时，先按[源码优先交接](../i2h-spec/references/source-authoritative-handoff.md)复验审批、当前源码及Plan的精确待验绑定，再使用普通冻结输入与派发入口。经审核的Swift/ObjC页面合同可提供`reviewed_page_contract`类型的`source_only`证明；它只证明转换输入，visual仍为BLOCKED，不生成伪截图、原件或运行PASS。报告必须保留同一交接、全部差异ID、差异台账SHA与pending，按该引用文档的`source-authoritative-report`结构落盘。完整运行验收仍执行原有Verify检查。
+
+### Source-first identity application
+
+For a dispatch packet with `bundle_identity`, use its exact `expected_bundle_id`. Before signing preflight run `.migbot/bin/i2h bundle-identity apply --project-root .`. It requires confirmed Init and an unconflicted approval, changes only the actual `app.bundleName` property while preserving JSON5 comments/other data, and never edits signing material. A template/profile mismatch means obtaining material for the expected ID, not reverting to the HarmonyOS template ID. G0 compares the actual AppScope value with the bound identity; CHECK-2 and signing preflight replay the same source facts. Unknown identity, changed source/configuration or incompatible naming remains blocked. The existing explicit `target_bundle_id` exception and historical evidence boundaries remain in force.
+
+
+### 契约驱动自由实现（显式增量策略）
+
+仅对已批准 `implementation_policy=contract-driven-v1` 页面采用[契约驱动转换](references/contract-driven-conversion.md)。正常dispatch读取冻结源预期，生成合法SDK实现及独立目标绑定；`contract-plan/run/assess` 经原持久派发链封存实际业务、构建或显式设备执行。`stage1_acceptance --kind next` 消费当前计划，允许真实实现/构建/验证继续；`execution_admission=ACTION_AVAILABLE` 不是门禁PASS。保留原G0/G1、全部FAIL/unknown、真实缺陷的修复动作及预算。原生recipe是可选实现参考，不强制模板字节或每Text独立组件；已知源样式、图标、布局和最终验收标准保持。宿主测试不证明UI接线，SDK小样不冒充App，局部设备运行不替代完整CHECK-3/5。

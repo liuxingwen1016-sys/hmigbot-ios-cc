@@ -78,10 +78,10 @@ cat ios_config.json | jq '.info_plist | {bundle_id, display_name, version}'
 **一键执行**:
 
 ```bash
-bash scripts/run_check3.sh \
+python3 scripts/check3_runner.py \
     --ios-root "$IOS_ROOT" \
-    --harmonyos-root "$HOS_ROOT" \
-    --output spec/verify
+    --project-root "$HOS_ROOT" \
+    --output-dir spec/verify
 ```
 
 **查看结果**:
@@ -96,9 +96,9 @@ open spec/verify/screenshots/harmonyos/
 ```
 
 **快速诊断**:
-- 平均相似度 ≥95%: ✅ PASS
+- 原始相似度不论分数：仅测量，不代表正式视觉 PASS
 - 平均相似度 85-95%: ⚠️ 轻微差异
-- 平均相似度 <85%: ❌ 需要修复
+- 平均相似度 <85%：测量差异线索，不能单独判功能失败
 
 ---
 
@@ -110,7 +110,7 @@ open spec/verify/screenshots/harmonyos/
 cd /path/to/hmigbot-ios/migbot/skills/i2h-verify
 
 # 静态分析
-python3 scripts/ios_static_analyzer.py \
+python3 scripts/ios_static_analyzer.py --json \
     /path/to/harmonyos/project \
     -o check1_result.json
 
@@ -125,9 +125,9 @@ cat check1_result.json | jq '.summary'
 python3 scripts/ios_device_checker.py
 
 # 2. 执行完整 CHECK-3
-bash scripts/run_check3.sh \
+python3 scripts/check3_runner.py \
     --ios-root /path/to/ios \
-    --harmonyos-root /path/to/harmonyos \
+    --project-root /path/to/harmonyos \
     --verbose
 
 # 3. 查看报告
@@ -160,7 +160,7 @@ cd migbot/skills/i2h-verify
 
 # 1. 静态分析
 echo "🔍 执行静态分析..."
-python3 scripts/ios_static_analyzer.py "$HOS_ROOT" -o /tmp/check1.json
+python3 scripts/ios_static_analyzer.py --json "$HOS_ROOT" -o /tmp/check1.json
 
 # 2. 查看 ERROR 数量
 ERROR_COUNT=$(cat /tmp/check1.json | jq '.summary.error_count')
@@ -196,9 +196,9 @@ cat "$HOS_ROOT/AppScope/app.json5" | grep -E "(bundleName|vendor|versionName)" |
 python3 scripts/ios_device_checker.py
 
 # 如果有设备，执行截图对比
-bash scripts/run_check3.sh \
+python3 scripts/check3_runner.py \
     --ios-root "$IOS_ROOT" \
-    --harmonyos-root "$HOS_ROOT" \
+    --project-root "$HOS_ROOT" \
     --verbose
 
 # 查看结果
@@ -207,78 +207,17 @@ cat spec/verify/ui-comparison.md
 
 ---
 
-## 📊 快速诊断脚本
+## 📊 快速基础配置诊断
 
-保存为 `quick_verify.sh`:
-
-```bash
-#!/bin/bash
-set -e
-
-IOS_ROOT="${1:-$IOS_ROOT}"
-HOS_ROOT="${2:-$HOS_ROOT}"
-
-if [ -z "$IOS_ROOT" ] || [ -z "$HOS_ROOT" ]; then
-    echo "用法: $0 <ios-root> <hos-root>"
-    exit 1
-fi
-
-cd "$(dirname "$0")"
-
-echo "═══════════════════════════════════════"
-echo "i2h-verify 快速验证"
-echo "═══════════════════════════════════════"
-echo ""
-
-# CHECK-1
-echo "🔍 CHECK-1: 静态分析"
-python3 scripts/ios_static_analyzer.py "$HOS_ROOT" -o /tmp/check1.json 2>/dev/null
-ERROR_COUNT=$(cat /tmp/check1.json | jq -r '.summary.error_count')
-WARN_COUNT=$(cat /tmp/check1.json | jq -r '.summary.warn_count')
-
-if [ "$ERROR_COUNT" -eq 0 ]; then
-    echo "   ✅ PASS (WARN: $WARN_COUNT)"
-else
-    echo "   ❌ FAIL (ERROR: $ERROR_COUNT, WARN: $WARN_COUNT)"
-fi
-echo ""
-
-# CHECK-2
-echo "📄 CHECK-2: App 身份"
-python3 scripts/ios_config_parser.py "$IOS_ROOT" --json > /tmp/ios_config.json 2>/dev/null
-if [ -f /tmp/ios_config.json ]; then
-    BUNDLE_ID=$(cat /tmp/ios_config.json | jq -r '.info_plist.bundle_id // "N/A"')
-    if [[ "$BUNDLE_ID" == com.example.* ]]; then
-        echo "   ❌ bundleName 仍为示例值"
-    else
-        echo "   ✅ 配置已更新"
-    fi
-else
-    echo "   ⚠️  无法读取配置"
-fi
-echo ""
-
-# CHECK-3
-echo "📱 CHECK-3: 设备检测"
-python3 scripts/ios_device_checker.py --quiet > /dev/null 2>&1
-if [ $? -eq 0 ]; then
-    echo "   ✅ iOS 设备可用"
-else
-    echo "   ⚠️  iOS 设备不可用（可选）"
-fi
-echo ""
-
-echo "═══════════════════════════════════════"
-echo "快速验证完成"
-echo "═══════════════════════════════════════"
-```
-
-使用：
+直接使用已交付入口，避免复制另一份会漂移的身份判断：
 
 ```bash
-chmod +x quick_verify.sh
-./quick_verify.sh /path/to/ios /path/to/harmonyos
+SKIP_CHECK3=1 bash scripts/e2e_verify.sh "$IOS_ROOT" "$HOS_ROOT"
 ```
+
+摘要在 `spec/verify/verify-summary.md`；CHECK-1 使用本次结构化静态结果，CHECK-2 核对来源与鸿蒙基础配置。缺少目标配置不会通过，模板身份会失败。该入口的成功只覆盖摘要中声明的基础配置范围，不证明签名、设备安装身份或完整 Verify。
+
+多 target、未解析的 Xcode 变量、Spec 预期名称和图标集选择参数见 [静态分析与身份合同](references/static-and-identity.md)。不要以 ios_config_parser.py 只读来源的结果替代目标检查。
 
 ---
 
@@ -353,3 +292,14 @@ echo "✅ 验证完成"
 **版本**: v1.0  
 **更新时间**: 2024-11-04  
 **适用于**: i2h-verify Phase 1-4
+
+
+### 原始测量入口与正式视觉的边界
+
+`check3_runner.py` 仅作本轮原始截图测量。使用 `--project-root`、`--ios-root`、`--output-dir`，可显式传入 `--hos-device`、`--ios-device`、`--ios-device-type simulator|physical`；显式目标需在线，禁止首个设备/HAP推断。调用者按既有项目保护流程准备前台，采集器不安装、启动、导航或重置应用。文件名不是页面到达证明。
+
+每轮独立 check3-run-* 保留原件、退出码和日志；根 `check3-status.json` 机器可读区分 MEASURED/SKIP/DEFERRED/ERROR。任何旧报告、非零子退出、超时或不完整比较不能通过。进程组超时终止，默认300秒，可选1..1800秒。HDC宿主服务可能按SDK机制自启，标记 `host_hdc_service_may_autostart=true`；不允许安装/启动应用或业务状态写入，不停止共享服务。
+
+测量完成时返回 `MEASURED`、`formal_visual_verified=false` 和 `recorded_state_arrival=false`。正式 CHECK-3 从当前批准范围逐态核对原图、原树、前台到达与同一签名包及设备。pHash 和 SSIM 用于诊断。
+
+旧端到端脚本以 SKIP_CHECK3 控制：缺省/0启用，1明确跳过，空串/其它值ERROR。I2H_HOS_DEVICE、I2H_IOS_DEVICE、I2H_IOS_DEVICE_TYPE用于显式选择。CHECK-1/2非PASS或CHECK-3 ERROR时整轮非零；MEASURED/SKIP/DEFERRED的0只声明基础配置范围，不代表完整Verify。

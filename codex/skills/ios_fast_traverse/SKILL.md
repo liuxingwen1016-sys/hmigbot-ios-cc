@@ -26,6 +26,10 @@ Quickly scan an iOS project to build a lightweight inventory of:
 
 This is a **fast, shallow scan** (regex/grep-based), not a full AST parse. Use when you need quick insights without the overhead of full static analysis.
 
+For an explicitly instrumented iOS DEBUG build, the optional
+[installed bundle probe](templates/physical-bundle-probe/README.md) records a launch-time digest.
+The same reference documents the host comparison against the installed i2h-spec evidence protocol.
+
 ---
 
 ## Use Cases

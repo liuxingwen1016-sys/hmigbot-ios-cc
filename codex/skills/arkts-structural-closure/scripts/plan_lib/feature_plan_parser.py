@@ -57,6 +57,7 @@ and folded into the wires embed list; new plans put embeds directly under `wires
 """
 from __future__ import annotations
 import re
+import textwrap
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -466,42 +467,34 @@ _CROSS_SLICE_RESOLVE = re.compile(r"^\s+resolve_by\s*[:：]\s*(?P<r>.+)$", re.MU
 
 
 def _parse_modifies_files(slice_text: str) -> tuple[list[str], list[CrossSliceEdit]]:
-    block = _yaml_block(slice_text, "modifies_files")
-    files: list[str] = []
+    block = _yaml_block(slice_text, "modifies_files") or ""
+    nested_header = re.search(r"^[ \t]+cross_slice_edits[ \t]*:", block, re.MULTILINE)
+    files_block = block[:nested_header.start()] if nested_header else block
+    files = [line.strip()[2:].split("#", 1)[0].strip()
+             for line in files_block.splitlines() if line.strip().startswith("- ")]
+    top_level = _yaml_block(slice_text, "cross_slice_edits") or ""
+    outputs = _yaml_block(slice_text, "outputs")
+    output_edits = _yaml_block(textwrap.dedent(outputs), "cross_slice_edits") if outputs else None
+    nested = block[nested_header.end():] if nested_header else ""
+    return files, [entry for source in (nested, top_level, output_edits or "")
+                   for entry in _parse_cross_slice_edits(source)]
+
+
+def _parse_cross_slice_edits(block: str) -> list[CrossSliceEdit]:
     cross: list[CrossSliceEdit] = []
-    if not block:
-        return files, cross
-
-    if block.strip() == "[]":
-        return files, cross
-
-    # Files appear as `  - <path>` lines; cross_slice_edits as nested block
-    in_cross = False
     cross_acc: dict = {}
     for line in block.splitlines():
-        s_raw = line.rstrip()
-        s = s_raw.strip()
-        if s.startswith("cross_slice_edits"):
-            in_cross = True
-            continue
-        if in_cross:
-            if s.startswith("- file:"):
-                if cross_acc:
-                    cross.append(CrossSliceEdit(**cross_acc))
-                cross_acc = {"file": _val(s), "handler": "", "resolve_by": "", "slot": ""}
-            elif s.startswith("handler:"):
-                cross_acc["handler"] = _val(s)
-            elif s.startswith("resolve_by:"):
-                cross_acc["resolve_by"] = _val(s)
-            elif s.startswith("slot:"):
-                cross_acc["slot"] = _val(s)
-        else:
-            if s.startswith("- "):
-                files.append(s[2:].strip().split("#", 1)[0].strip())
+        s = line.strip()
+        if s.startswith("- file:"):
+            if cross_acc:
+                cross.append(CrossSliceEdit(**cross_acc))
+            cross_acc = {"file": _val(s), "handler": "", "resolve_by": "", "slot": ""}
+        elif cross_acc and s.startswith(("handler:", "resolve_by:", "slot:")):
+            cross_acc[s.split(":", 1)[0]] = _val(s)
 
     if cross_acc:
         cross.append(CrossSliceEdit(**cross_acc))
-    return files, cross
+    return cross
 
 
 def _parse_parent_replacement(slice_text: str) -> list[ParentReplacement]:

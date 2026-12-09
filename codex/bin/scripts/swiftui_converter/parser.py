@@ -226,10 +226,13 @@ def main():
     swift_file = Path(sys.argv[1])
 
     # 解析
-    parser = SwiftUIParser()
-    print(f"📄 Parsing: {swift_file}")
-
-    ast = parser.parse_file(swift_file)
+    try:
+        parser = SwiftUIParser()
+        print(f"📄 Parsing: {swift_file}")
+        ast = parser.parse_file(swift_file)
+    except (OSError, RuntimeError) as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
     print(f"✅ AST parsed, top-level items: {len(ast.get('key.substructure', []))}")
 
     view_info = parser.extract_view_struct(ast)

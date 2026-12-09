@@ -1,6 +1,6 @@
 {
   "schema": "blocked_reason_routes.v1",
-  "_comment": "BLOCKED baseline reason → 机械处置路由（单一事实源，2026-08-12）。check_android_screenshot.py 按本文件打印恢复指引，使恢复路径上下文无关：失忆的主会话跑一次闸即知派谁。references/phase2-page-dispatcher.md §BLOCKED schema与 playbook §3.2 是语义详版，机器路由以本文件为准；改路由必须三处同改（本文件为准绳）。派发动作的主语一律是主会话——sub-agent 无 子代理派发，只写单上报。",
+  "_comment": "BLOCKED baseline reason → 机械处置路由（单一事实源，2026-08-12）。check_android_screenshot.py 按本文件打印恢复指引，使恢复路径上下文无关：失忆的主会话跑一次闸即知派谁。references/phase2-page-dispatcher.md §BLOCKED schema与 playbook §3.2 是语义详版，机器路由以本文件为准；改路由必须三处同改（本文件为准绳）。派发动作的主语一律是主会话——sub-agent 无 Agent 工具，只写单上报。",
   "routes": {
     "need_ad_profile": {
       "class": "tech",

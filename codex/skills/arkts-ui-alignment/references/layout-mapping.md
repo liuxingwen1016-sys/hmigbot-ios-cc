@@ -1,4 +1,4 @@
-# Android→ArkTS 布局映射参考
+# iOS→ArkTS 布局映射参考
 
 > 组件映射详细版 + 代码示例 + 布局对照 + 单位转换。
 
@@ -6,14 +6,13 @@
 
 ## 布局容器映射
 
-### LinearLayout → Column / Row
+### VStack / HStack / UIStackView → Column / Row
 
-```xml
-<!-- Android 垂直布局 -->
-<LinearLayout android:orientation="vertical">
-  <TextView ... />
-  <Button ... />
-</LinearLayout>
+```swift
+VStack {
+  Text("标题")
+  Button("操作", action: submit)
+}
 ```
 
 ```typescript
@@ -24,12 +23,11 @@ Column() {
 }
 ```
 
-```xml
-<!-- Android 水平布局 -->
-<LinearLayout android:orientation="horizontal">
-  <ImageView ... />
-  <TextView ... />
-</LinearLayout>
+```swift
+HStack {
+  Image("icon")
+  Text("标题")
+}
 ```
 
 ```typescript
@@ -40,14 +38,20 @@ Row() {
 }
 ```
 
-### FrameLayout → Stack
+### ZStack / UIView 层叠 → Stack
 
-```xml
-<!-- Android 帧布局（层叠） -->
-<FrameLayout>
-  <ImageView ... />
-  <TextView android:gravity="bottom|center" ... />
-</FrameLayout>
+> ⚠️ **陷阱（57 处实锤事故，2026-08-24）**：`.align()` 修饰符只对齐**组件自身内容**，
+> **不能定位 Stack 子项**——未区分源 alignment 与目标定位语义就写 `Image(...).align(Alignment.End)`
+> 会让子项按 Stack 的 alignContent 叠放（图标叠标题正中、按钮浮顶遮内容）。
+> 子项定位只有三条路：全子统一 `Stack({alignContent})`、逐子 `RelativeContainer+alignRules`、
+> 标题栏左中右 `Row+对称占位块`。`.align()` 唯一合法场景 = 子项已撑满
+> （`layoutWeight(1)`/`height('100%')`）后钉自身内容。
+
+```swift
+ZStack(alignment: .bottom) {
+  Image("cover")
+  Text("叠加文字")
+}
 ```
 
 ```typescript
@@ -58,9 +62,9 @@ Stack({ alignContent: Alignment.Bottom }) {
 }
 ```
 
-### ConstraintLayout / RelativeLayout → RelativeContainer（直接等价）
+### 原生约束 → RelativeContainer 或组合布局（需逐项验证）
 
-`RelativeContainer`（API 12+）是 ConstraintLayout 的直接等价物：给子组件设 `id`，用 `alignRules` 相对锚定父容器（`'__container__'`）或兄弟组件。简单线性布局也可用 Column/Row 嵌套。
+`RelativeContainer`（API 12+）可承接部分 NSLayoutConstraint / alignmentGuide 布局；优先保留实际约束、优先级和尺寸提案，不能视为完整直接等价：给子组件设 `id`，用 `alignRules` 相对锚定父容器（`'__container__'`）或兄弟组件。简单线性布局也可用 Column/Row 嵌套。
 
 ```typescript
 RelativeContainer() {
@@ -91,7 +95,7 @@ Column() {
 }
 ```
 
-### RelativeLayout → Row / Column + layoutWeight
+### 实际原生左右/剩余空间约束 → Row / Column + layoutWeight
 
 ```typescript
 // 左-中-右 布局
@@ -108,12 +112,12 @@ Row() {
 
 ## 列表组件映射
 
-### RecyclerView → List + LazyForEach
+### SwiftUI List / UITableView / UICollectionView → List + LazyForEach
 
-```java
-// Android
-RecyclerView recyclerView = findViewById(R.id.list);
-recyclerView.setAdapter(new MyAdapter(items));
+```swift
+List(items) { item in
+  ItemView(item: item)
+}
 ```
 
 ```typescript
@@ -127,7 +131,7 @@ List() {
 }
 ```
 
-### GridView → Grid
+### SwiftUI Grid / UICollectionView 网格 → Grid
 
 ```typescript
 Grid() {
@@ -146,7 +150,7 @@ Grid() {
 
 ## 交互组件映射
 
-### BottomNavigationView → 自定义 Row
+### TabView / UITabBarController → Tabs 或已批准的自定义 Row
 
 ```typescript
 // 不要用 Tabs 在 Navigation 内部！
@@ -161,7 +165,7 @@ Row() {
 .border({ width: { top: 0.5 }, color: '#E0E0E0' })
 ```
 
-### DrawerLayout → SideBarContainer
+### 实际原生侧栏 → SideBarContainer
 
 ```typescript
 SideBarContainer(SideBarContainerType.Embed) {
@@ -174,7 +178,7 @@ SideBarContainer(SideBarContainerType.Embed) {
 .sideBarWidth(280)
 ```
 
-### ViewPager2 → Swiper
+### 分页 TabView / UIPageViewController → Swiper
 
 ```typescript
 Swiper() {
@@ -186,7 +190,7 @@ Swiper() {
 .indicator(true)
 ```
 
-### CardView → Column + 圆角 + 阴影
+### 实际原生卡片组合 → Column + 圆角 + 阴影
 
 ```typescript
 Column() {
@@ -198,7 +202,7 @@ Column() {
 .padding(16)
 ```
 
-### AlertDialog → getUIContext().getPromptAction().showDialog
+### 实际 SwiftUI alert / UIAlertController → getUIContext().getPromptAction().showDialog
 
 ```typescript
 // ⚠️ 全局 AlertDialog.show() 已废弃，V2 用 UIContext 形式
@@ -214,7 +218,7 @@ if (res.index === 1) { this.doDelete(); }
 ```
 > 自定义内容弹窗见 `arkts-component-builder/references/v2-dialogs-and-sheets.md`。
 
-### Snackbar → getUIContext().getPromptAction().showToast
+### 实际源 Toast 语义（含操作按钮时不能只替换文本）→ getUIContext().getPromptAction().showToast
 
 ```typescript
 // ⚠️ 全局 promptAction.showToast 已废弃，V2 用 UIContext 形式
@@ -228,22 +232,21 @@ this.getUIContext().getPromptAction().showToast({
 
 ## 文本与表单控件映射
 
-| Android | ArkUI | 说明 |
+| iOS | ArkUI | 说明 |
 |---|---|---|
-| `TextView` | `Text` | `android:text` → `Text('...')`；`textColor/textSize` → `.fontColor()/.fontSize()` |
-| `EditText`（单行） | `TextInput` | `hint`→`placeholder`；`inputType`→`.type(InputType.*)`；`onTextChanged`→`.onChange()` |
-| `EditText`（`textMultiLine`） | `TextArea` | 自动换行、可设高度 |
-| `CheckBox` | `Checkbox` | `isChecked`→`.select()`；`OnCheckedChange`→`.onChange((on:boolean)=>{})` |
-| `RadioButton` + `RadioGroup` | `Radio`（同 `group`） | 用一个 `selected` 值驱动各 `.checked()` |
-| `Switch` / `SwitchCompat` | `Toggle({ type: ToggleType.Switch })` | `.onChange((on:boolean)=>{})` |
-| `SeekBar` | `Slider` | `progress`→`value`；`max`→`max`；`.onChange((v,mode)=>{})` |
-| `Spinner` | `Select` | 选项数组 → `Select([{ value: '...' }])`；`.onSelect((i,v)=>{})` |
-| `SwipeRefreshLayout` | `Refresh` | 见下 |
-| `ImageView` | `Image` | `src`→`Image($r('app.media.x'))`；`scaleType`→`.objectFit(ImageFit.*)` |
+| `Text / UILabel` | `Text` | 实际本地化文本 → `Text('...')`；`textColor/textSize` → `.fontColor()/.fontSize()` |
+| `TextField / UITextField` | `TextInput` | 实际 placeholder、输入类型、编辑与提交回调 |
+| `TextEditor / UITextView` | `TextArea` | 保留多行、选择和编辑行为 |
+| 原生勾选/单选组合 | `Checkbox / Radio` | SwiftUI Binding 或 UIKit 事件驱动；实际状态语义逐项保留 |
+| `Toggle / UISwitch` | `Toggle({ type: ToggleType.Switch })` | 实际选中状态与变更回调 |
+| `Slider / UISlider` | `Slider` | 实际范围、步长、拖动阶段与值 |
+| `Picker / UIPickerView` | `Select` 或已批准的自定义选择器 | 核对选项、选择与展开方式，不假定视觉等价 |
+| `refreshable / UIRefreshControl` | `Refresh` | 保留刷新完成、错误和取消 |
+| `Image / UIImageView` | `Image` | 实际资源/网络来源、内容模式、尺寸和真实 scale |
 
 > 控件完整 V2 模板：`arkts-component-builder/references/v2-scroll-and-form-components.md`（TextArea/Checkbox/Radio）、`v2-common-components.md`（TextInput/Toggle/Slider/Select）。
 
-### SwipeRefreshLayout → Refresh
+### refreshable / UIRefreshControl → Refresh
 
 ```typescript
 Refresh({ refreshing: $$this.isRefreshing }) {   // $$ 双向绑定
@@ -255,7 +258,7 @@ Refresh({ refreshing: $$this.isRefreshing }) {   // $$ 双向绑定
 
 ## 进度指示器映射
 
-### ProgressBar (Linear)
+### 确定进度 ProgressView / UIProgressView
 
 ```typescript
 Progress({ value: this.percent, total: 100, type: ProgressType.Linear })
@@ -265,7 +268,7 @@ Progress({ value: this.percent, total: 100, type: ProgressType.Linear })
   .backgroundColor('#E0E0E0')
 ```
 
-### ProgressBar (Circular / Ring)
+### 原生环形/不确定进度
 
 ```typescript
 Progress({ value: this.percent, total: 100, type: ProgressType.Ring })
@@ -279,17 +282,19 @@ Progress({ value: this.percent, total: 100, type: ProgressType.Ring })
 
 ## 单位转换
 
-| Android | ArkTS | 说明 |
+| iOS | ArkTS | 说明 |
 |---------|-------|------|
-| dp | vp | 1:1 对应，density-independent pixels |
-| sp | fp | 字体大小，但 ArkTS 中通常直接用 vp |
-| px | px | 物理像素（不推荐） |
+| 源布局 points / NSLayoutConstraint | vp | 按真实规格和设备尺度核对，不从图片倍率换算布局 |
+| UIFont/SwiftUI 字体尺寸与动态字体 | fp / 实际字体策略 | 保留字体资源、行高、字重与动态缩放决策 |
+| 图片或截图 pixels | 实际资源/显示尺寸 | 结合逐图 scale 和观测 units，不按统一密度猜测 |
 
-ArkTS 中数值默认单位为 vp，直接使用数字即可：
+以下仅为目标布局示例，数值必须从本轮源规格取得：
 
 ```typescript
 // ArkTS：数字就是 vp
 Text('标题')
-  .fontSize(16)   // 16vp，等同于 Android 16sp
-  .margin({ top: 8 })  // 8vp，等同于 Android 8dp
+  .fontSize(16)   // 示例值，取真实字体规格
+  .margin({ top: 8 })  // 示例值，取真实间距规格
 ```
+
+原生单位口径：源码 frame/约束的 point 数值以 1 point → 1 vp 作为布局基准，视口适配按本轮规格处理；字体 point 数值按目标 fp/动态字体策略核对。不得把 points 当 pixels 后再除设备密度。仅原始图片/截图 pixels 按真实逐图 scale 或观测坐标单位换算，不使用默认倍率。目标引擎常量不改，图片守卫仍拒收无源证据的尺寸自愈。

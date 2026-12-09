@@ -3,7 +3,7 @@
 
 # UI 静态资源事实交接契约
 
-仅 ui_facts_policy=static-v1 启用此输入契约。legacy/static-v1-shadow 沿用 stage-0-resources 的旧资源扫描与转换流程，不强制产生 canonical 新索引；shadow 仅比对，不进入 Execute 事实消费。visual/fixture 等静态 sidecar 仅存在时消费，不作为必交硬门。
+当前 iOS 流水线使用 Spec 的 `ui_evidence.py --res-index` 生成资源事实，Execute Stage 0 按此契约接收。明确采用 `legacy` 或 `static-v1-shadow` 的历史运行沿用 [Stage 0 资源规则](stage-0-resources.md) 中的兼容流程。Shadow 产物仅供比对。静态 visual、fixture 等 sidecar 存在时按适用场景使用。
 
 资源事实阶段只读取 iOS 源码、资源、AAR 和可选 APK，产出静态事实；不访问设备、不截图、不写 HarmonyOS 资源、不生成 ArkTS。
 
@@ -25,6 +25,8 @@ spec/baseline/dialog-snapshots/dlgsnap_*/
 ```
 
 Every derived file must carry `schema_version`, `tool_version`, `target_input_sha256` and input hashes. `ui-manifest.md` page tokens must be present in `design-tokens.json`.
+
+Read `localization_entries` and `localization_sources` in `values.json` to select the original table and locale before mapping plural or device variants. Each entry keeps the original variant tree and source pointer. Resolve `ambiguous_localization_source` using the consuming target and table. Font files and registrations are in `fonts` and `font_registrations`. `design-tokens.json` keeps Swift theme expressions in `themes` with their source locations and unresolved state.
 
 ## Gate B handoff
 
@@ -52,7 +54,7 @@ Execute must not invent Material defaults. `unresolved` becomes a registered `fo
 
 ## Stage 0 responsibilities
 
-1. Validate target identity, hashes, schemas and Gate B findings.
+1. Before resource conversion, run `scripts/check_resource_handoff.py --project-root .` from the project using the installed Execute skill path. It checks the source snapshot identifier and index structure against the approved UI inventory. Review Gate B findings and the individual resource references for the approved scope.
 2. Read `usage.json` plus code references to derive the resource closure for the selected scope.
 3. Invoke the target resource converter using the facts as input and write the resulting resources under `entry/src/main/resources/`.
 4. Run resource/SVG fidelity checks and record unresolved assets in the execute report.

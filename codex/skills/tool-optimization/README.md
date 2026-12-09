@@ -118,11 +118,11 @@ Read ~/Codes/ios2harmony/hmigbot-ios/migbot/skills/tool-optimization/SKILL.md
 ls -la ~/DevEcoStudioProjects/JetSnackHarmony/spec/
 
 # 查看 iOS 版本产物
-ls -la ~/DevEcoStudioProjects/Cuike02/spec/
+ls -la ~/DevEcoStudioProjects/DemoHarmony/spec/
 
 # 对比文件数量
 diff <(cd JetSnackHarmony/spec && find . -type f | sort) \
-     <(cd Cuike02/spec && find . -type f | sort)
+     <(cd DemoHarmony/spec && find . -type f | sort)
 ```
 
 ### 检查产物质量

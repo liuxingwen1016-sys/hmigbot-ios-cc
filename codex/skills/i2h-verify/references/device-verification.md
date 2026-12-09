@@ -6,7 +6,17 @@
 
 ---
 
-## CHECK-3：视觉对齐（简化版实现）
+## CHECK-3 视觉对齐
+
+### 原始测量入口与正式视觉的边界
+
+`check3_runner.py` 仅作本轮原始截图测量。使用 `--project-root`、`--ios-root`、`--output-dir`，可显式传入 `--hos-device`、`--ios-device`、`--ios-device-type simulator|physical`；显式目标需在线，禁止首个设备/HAP推断。调用者按既有项目保护流程准备前台，采集器不安装、启动、导航或重置应用。文件名不是页面到达证明。
+
+每轮独立 check3-run-* 保留原件、退出码和日志；根 `check3-status.json` 机器可读区分 MEASURED/SKIP/DEFERRED/ERROR。任何旧报告、非零子退出、超时或不完整比较不能通过。进程组超时终止，默认300秒，可选1..1800秒。HDC宿主服务可能按SDK机制自启，标记 `host_hdc_service_may_autostart=true`；不允许安装/启动应用或业务状态写入，不停止共享服务。
+
+测量完成时返回 `MEASURED`、`formal_visual_verified=false` 和 `recorded_state_arrival=false`。正式 CHECK-3 从当前批准范围逐态核对原图、原树、前台到达与同一签名包及设备。pHash 和 SSIM 用于诊断。
+
+旧端到端脚本以 SKIP_CHECK3 控制：缺省/0启用，1明确跳过，空串/其它值ERROR。I2H_HOS_DEVICE、I2H_IOS_DEVICE、I2H_IOS_DEVICE_TYPE用于显式选择。CHECK-1/2非PASS或CHECK-3 ERROR时整轮非零；MEASURED/SKIP/DEFERRED的0只声明基础配置范围，不代表完整Verify。
 
 **实现方式**：在 i2h-verify 主对话中执行双端截图对比，不依赖 arkts-visual-verify。
 
@@ -62,7 +72,7 @@ hos_device=$(hdc list targets | grep -v "Empty" | head -1)
 | ❌ 不可用 | ❌ 不可用 | DEFERRED (双端设备都不可用) |
 
 **DEFERRED 时的操作**：
-1. 生成说明文档：`spec/verify/ui-comparison.md`
+1. 将设备诊断写入 `spec/verify/check3/diagnostic-ui-comparison.md`。
 2. 说明缺失的设备和恢复条件
 3. 退出 CHECK-3，继续其他检查项
 
@@ -112,80 +122,30 @@ for page in pages:
 EOF
 ```
 
-#### Step 2: iOS 端截图
+#### Step 2: iOS 端按批准状态取证
 
-```bash
-echo "📱 iOS 端截图采集中..."
+使用已授权的固定设备、应用和批准的逐状态清单。通过真实用户入口和 UI 导航到达
+每个状态，核对状态控件及夹具后再截图，记录源构建、状态、账号/数据条件、入口与
+原始截图摘要。没有到达的状态保留 BLOCKED，不能只循环页面名称给同一屏截图换名。
+正式参考和隔离参考分别标记；旧包或不匹配样本仅作为历史参考。
 
-while IFS= read -r page; do
-    echo "  截图: $page"
-    
-    if [ "$ios_device_type" = "simulator" ]; then
-        # 模拟器截图
-        xcrun simctl io "$ios_device" screenshot "spec/verify/screenshots/ios/${page}.png" 2>/dev/null
-    else
-        # 真机截图
-        idevicescreenshot "spec/verify/screenshots/ios/${page}.png" 2>/dev/null
-    fi
-    
-    if [ -f "spec/verify/screenshots/ios/${page}.png" ]; then
-        echo "    ✅ 成功"
-    else
-        echo "    ⚠️  失败（页面可能不可见）"
-    fi
-    
-    sleep 1
-done < spec/verify/.page-list.txt
+#### Step 3: HarmonyOS 端按批准状态取证
 
-echo "✅ iOS 端截图完成"
-```
+仅在场景要求冷启动时停止并重新启动测试应用，然后通过真实 UI 操作到达批准状态。
+不得新增隐藏页面参数或测试专用入口来取得通过。固定选择已授权设备、明确的目标包，
+不自动安装目录中找到的第一个 HAP。包的安装、设备或范围授权不能由文件发现代替。
 
-#### Step 3: HarmonyOS 端截图
+使用随包 `uitest_checkpoint.py` 等待并保存实际原生树和截图，再用批准状态的
+`target_observation`（包名、原生路由、稳定控件 present/absent）生成与原树摘要绑定的
+到达证据。业务语义页面名与原生路由可以不同；同一 RootView 下的不同状态需通过实际
+可见控件区分。截图文件名及调用方传入的 page/state 标签都不能单独证明页面到达。
+详见 [原生场景与页面状态证据合同](native-scenario-receipts.md)。
 
-每个 page/state 都必须是独立冷启动证据。先执行 `aa force-stop`，再通过
-`aa start --ps page <page-key>` 传入目标页面参数，等待根组件渲染后导出截图和 UI
-tree。截图文件名不能替代页面绑定证据，UI tree 必须包含与 page-key 对应的稳定标题、
-accessibility id 或路由状态。页面参数未生效、进程复用、或 UI tree 哈希与已采集页面重复时，
-状态为 `PAGE_STATE_MISMATCH`，该页面保持 BLOCKED。
+未观察到预期状态、外部窗口占焦、取证失败或原始文件摘要变化时保留阻断/失败及真实
+诊断，不修改期望值、删除状态或用历史截图补成当前通过。采集可按页复用会话，证据仍
+逐状态保存；重复树摘要本身不证明错误，需结合批准断言和实际输入核对。
 
-```bash
-echo "📱 HarmonyOS 端截图采集中..."
-
-# 确保应用已安装
-hap_file=$(find . -name "*.hap" -type f | head -1)
-if [ -n "$hap_file" ]; then
-    echo "  安装应用: $hap_file"
-    hdc -t "$hos_device" install "$hap_file" 2>/dev/null
-fi
-
-# 启动应用
-hos_bundle=$(python3 -c "import json; print(json.load(open('.migbot/config.json'))['harmonyos_bundle'])" 2>/dev/null)
-if [ -n "$hos_bundle" ]; then
-    echo "  启动应用: $hos_bundle"
-    hdc -t "$hos_device" shell aa start -a EntryAbility -b "$hos_bundle" 2>/dev/null
-    sleep 2
-fi
-
-while IFS= read -r page; do
-    echo "  截图: $page"
-    
-    # HarmonyOS 截图
-    hdc -t "$hos_device" shell snapshot_display -f "/data/local/tmp/${page}.png" 2>/dev/null
-    hdc -t "$hos_device" file recv "/data/local/tmp/${page}.png" "spec/verify/screenshots/harmonyos/${page}.png" 2>/dev/null
-    
-    if [ -f "spec/verify/screenshots/harmonyos/${page}.png" ]; then
-        echo "    ✅ 成功"
-    else
-        echo "    ⚠️  失败"
-    fi
-    
-    sleep 1
-done < spec/verify/.page-list.txt
-
-echo "✅ HarmonyOS 端截图完成"
-```
-
-#### Step 4: 图像相似度对比
+#### Step 4 计算辅助图像指标
 
 使用 Python 脚本计算相似度（感知哈希算法）：
 
@@ -291,7 +251,7 @@ echo "🔍 计算相似度中..."
 python3 scripts/compare_screenshots.py \
     spec/verify/screenshots/ios \
     spec/verify/screenshots/harmonyos \
-    > spec/verify/comparison-results.json
+    > spec/verify/check3/diagnostic-comparison-results.json
 
 echo "✅ 对比完成"
 ```
@@ -449,8 +409,8 @@ def generate_report(results_file, output_file):
 
 if __name__ == "__main__":
     stats = generate_report(
-        'spec/verify/comparison-results.json',
-        'spec/verify/ui-comparison.md'
+        'spec/verify/check3/diagnostic-comparison-results.json',
+        'spec/verify/check3/diagnostic-ui-comparison.md'
     )
     print(f"✅ 报告已生成")
     print(f"   总体相似度: {stats['avg_similarity']:.1f}%")
@@ -459,94 +419,48 @@ if __name__ == "__main__":
 
 ### 状态判定
 
-主线程读取 `spec/verify/comparison-results.json` 和 `spec/verify/ui-comparison.md`，按以下规则判定：
+正式 CHECK-3 以 `stage1_acceptance.py --kind visual` 归档的逐态比较为准。Verify 报告绑定当前批准范围和归档的比较摘要。使用 `.migbot/bin/i2h run-pipeline --project-root . --status` 查看 `verification.visual_evidence`、失败配对和双端原件索引。
 
 | 实际结果 | CHECK-3 状态 |
 |---|---|
-| 平均相似度 ≥ 95%，无 missing 页面 | PASS |
-| 平均相似度 85-95%，无功能性问题 | FAIL-visual（建议项）|
-| 平均相似度 < 85% 或有 missing 页面 | FAIL-functional |
-| iOS/HarmonyOS 设备不可用 | DEFERRED |
-| 截图失败 > 50% | PARTIAL |
-
-**注意**：
-- 此简化版不包含自动修复功能
-- 仅做双端截图对比和相似度分析
-- 发现的差异记录到报告，由后续阶段或手动处理
+| 全部批准配对已绑定同一签名包与设备，且通过外观、关系及视口重放 | PASS |
+| 任一批准配对有已证实的差异 | FAIL，记录原件和原因 |
+| 设备不可用或关键原件缺失、无效 | 保持未通过，记录阻塞或未验证原因 |
 
 ---
 
 ## CHECK-4：单元测试
 
-调用 `arkts-ut-verifier`，由其完成测试设计、生成和执行。
+执行 [Verify 主技能的 CHECK-4](../SKILL.md#check-4单元测试)。iOS 源端使用 Swift/Objective-C 实现、原生测试与源锚点确认行为，目标在授权设备上执行签名 Hypium 测试 HAP。每个运行组保存当前包摘要、设备、独立注册清单及原始日志。按 [统计合同](../../arkts-ut-verifier/references/result-statistics.md) 对账逻辑义务。
 
-### 调用准备
+CHECK-4 和 CHECK-5 的原生 Hypium 回放均核对日志中唯一的 reporter 状态、耗时和 delegator 退出记录。三项缺失、重复或格式无效时重新采集原生日志。Reporter 的 `-1` 在日志确认有断言失败且 delegator 正常结束时表示已完成的失败运行，各用例按实际终态记录。
 
-传入参数：
-- `--ios-source-root <ios-project-root>`（适配参数名）
-- `--harmonyos-root <harmonyos-project-root>`
-- `--mode verify_fix` / `verify_only`（默认 `verify_fix`）
-- `--skip-oracle true`（或设置环境变量 `UT_ANDROID_ORACLE=off`）
-- `--test-framework xctest`（指定 iOS 测试框架）
+### CHECK-4 回执
 
-**iOS 特性适配**：
-- iOS 测试位置：`<Project>Tests/` (单元测试)、`<Project>UITests/` (UI 测试)
-- 文件命名：`*Tests.swift`
-- 测试框架：XCTest（使用 `XCTestCase`、`XCTAssert*` 等）
+在执行前从测试注册或 dryRun 保存每组独立注册 ID 数组，并从已批准范围保存 `metrics-input.json` 的逻辑 AC、用例、适用组及经核实的断言质量和接线字段。归档实际运行证据后，写入 `spec/verify/ut/native-ut-checkpoint.json` 并在本次 `verify-report.md` 追加一行 `native-ut-checkpoint-sha256: <清单文件SHA-256>`。
 
-### 输入要求
+```json
+{
+  "schema_version": 1,
+  "groups": [
+    {
+      "group_id": "real",
+      "run": {"path": "spec/verify/ut/round-1/real/native-results.json", "sha256": "<SHA-256>"},
+      "test_hap": {"path": "spec/verify/ut/round-1/entry-test-signed.hap", "sha256": "<SHA-256>"},
+      "registered_ids": {"path": "spec/verify/ut/round-1/real/registered-ids.json", "sha256": "<SHA-256>"}
+    }
+  ],
+  "metrics_input": {"path": "spec/verify/ut/round-1/metrics-input.json", "sha256": "<SHA-256>"}
+}
+```
 
-| 输入 | 来源 | 缺失时的处理 |
-|------|------|-------------|
-| iOS 源码路径 | 项目配置或启动参数 | CHECK-4 记 DEFERRED |
-| HarmonyOS 工程路径 | 当前工作目录 | 必需，缺失则失败 |
-| Spec 文件 | `spec/baseline/` | 作为测试依据，缺失降级 |
-| XCTest 测试文件 | iOS 源码 `*Tests/` | 可选，影响 Oracle |
+路径使用项目相对路径，摘要为文件字节的小写 SHA-256。`native-results.json` 包含 `app_hap_sha256`、`test_hap_sha256`、`device`、实际 `exit_code` 及同目录 `hypium.log` 的 `log_sha256`。每组有独立原始日志，主 HAP 和设备与已绑定的 Verify 主机安装回执一致。`metrics_input` 使用 [统计合同](../../arkts-ut-verifier/references/result-statistics.md#确定性计算输入) 的格式，运行组结果从原始日志重新计算。诊断阶段可暂缺 `metrics_input`，原生 RED/ERROR 仍可重放和归档；提交 PASS 需要完整指标及全组 GREEN。
 
-### 产物读取
+同一个 CHECK-4 清单中的不同组需要可区分的原始运行证据。校验签名包、设备与日志摘要后，发现重复日志摘要会拒绝整份清单并报告涉及的组。不同组可以包含同名用例及相同结果。单独重放其他轮次的清单仍按各自范围处理。
 
-主线程读取以下产物并保留原始状态：
+有现行批准的验收 Plan 时，其 Hypium 绑定是完整 CHECK-4 的最小逻辑范围。回放检查指标里的 AC、设计用例与原始日志里的 suite。漏掉任一批准绑定、使用范围外 AC 或实测 suite 不符时报告 `approved_design_scope`。实际 RED 或 ERROR 仍保留 FAIL。
 
-1. **主报告**：`spec/verify/ut/ut-report.md`
-2. **状态文件**：`spec/verify/ut/_state.yaml`
-3. **当前轮摘要**：`spec/verify/ut/round-N/_ut_summary.md`
-4. **修复循环退出摘要**（如有）：`spec/verify/ut/round-N/final-summary.md`
-
-**不要求** `verify_only` 模式生成修复循环专属产物。
-
-### 判定规则
-
-按 `spec/verify/ut/ut-report.md` 的实际结果判定：
-
-| 实际结果 | CHECK-4 状态 |
-|---|---|
-| 全范围实际 GREEN，且无未验证设计点、待补测或复核项 | PASS |
-| 有实际 RED、ERROR 或最终 FAIL | FAIL，分别记录产品、测试和环境原因 |
-| CONVERGED、缺证据、外部前置阻塞或尚未复测的修复 | PARTIAL；保留原始退出状态，已确认失败仍按 FAIL 报告 |
-| iOS 源码不可达或 skill 未安装 | DEFERRED |
-
-**引用统计**：
-- 通过率、设计验证率和 AC 完成率按报告原口径引用
-- 不能把已执行用例通过率当作全设计范围已验证
-- 区分"已执行测试通过"和"设计范围已验证"
-
-### 限制说明
-
-由于跳过 Android Oracle 采集（改为 iOS），存在以下限制：
-
-1. **测试用例需要手动编写或基于 Spec**
-   - 不自动从 iOS 源码生成测试
-   - 依赖 Spec 的验收标准
-
-2. **以 Spec 为准（而非 iOS 实际行为）**
-   - 功能预期来自 Spec，不是 iOS 实际运行行为
-   - 需要确保 Spec 准确反映需求
-
-3. **XCTest 框架识别**
-   - 需要识别 XCTest 测试语法
-   - 映射到 ArkTS 测试框架（@ohos/hypium）
-
----
+已核验的 RED 或 ERROR 用例可在 `nonpassing_cases[].reporter_message` 中带有 Hypium 终态的首行错误消息。只采集与同一套件、用例和终态明确对应的消息，显示最多 512 个字符。完整文本和未识别格式仍保留在原始日志中。验收状态、计数与质量指标按原有规则计算。
 
 ## 设备交接纪律
 
@@ -593,4 +507,4 @@ echo "🚀 开始 CHECK-4 单元测试"
 
 **版本**: v1.0  
 **创建时间**: 2024-11-03  
-**作者**: 模型 Opus 5.5
+

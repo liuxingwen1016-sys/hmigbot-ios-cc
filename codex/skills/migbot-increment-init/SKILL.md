@@ -14,15 +14,15 @@ description: 'Migbot-Increment 工作流初始化 skill，在首次使用 migbot
 
 migbot-increment-init 是 Migbot-Increment 工作流的初始化阶段，确保在开始 PLANNING 之前环境和目录配置就绪。
 
-**执行时机**：首次使用 migbot-increment-workflow 前，或使用 `/migbot-increment-init` 重新初始化。
+**执行时机**：首次进入增量变更流程前，或使用 `$migbot-increment-init` 重新初始化。
 
 ---
 
 ## 入口
 
 ```
-/migbot-increment-init              # 执行初始化检查
-/migbot-increment-init --force      # 强制重新初始化（跳过会话恢复）
+$migbot-increment-init              # 执行初始化检查
+$migbot-increment-init --force      # 强制重新初始化（跳过会话恢复）
 ```
 
 ---
@@ -579,7 +579,7 @@ Last Session: {none/session_id}
 
 ### Test
 - **Command**: `hvigorw test@entry`
-- **Skills**: harmony-ui-test
+- **UI tests**: use the test suite configured in this project
 
 ### Commands
 ```bash
@@ -612,13 +612,13 @@ hvigorw test@entry
 ## Next Steps
 
 ### 开始新任务
-/migbot-increment-workflow add <feature-name>
+$migbot-increment-planning，附上功能名称与变更要求
 
 ### 继续未完成任务
-/migbot-increment-workflow continue
+读取变更目录的 todo.md，显式调用当前阶段的技能
 
 ### 归档已完成任务
-/migbot-increment-archive
+$migbot-increment-archiving，附上已完成的变更目录
 ```
 
 ---

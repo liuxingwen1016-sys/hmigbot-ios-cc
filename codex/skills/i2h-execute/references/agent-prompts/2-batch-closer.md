@@ -84,19 +84,12 @@ ls entry/src/main/resources/zh_CN/element/string.json
 
 #### 2.3 转换缺失资源
 
-**调用资源转换脚本**:
+依已批准的资源映射补齐或登记缺件，再检查 SVG。
 
 ```bash
-python3 scripts/sweep_resources.py \
-  --project-root . \
-  --ios-root <ios_project> \
-  --missing-list resource-missing.txt
+python3 "${CODEX_PLUGIN_ROOT:-.agents}/skills/i2h-execute/scripts/sweep_resources.py" \
+  --project-root . --all-svg --output-json spec/execution/svg-audit.json
 ```
-
-**脚本自动完成**:
-1. 读取 iOS 资源（Images.xcassets, Colors.xcassets, Localizable.strings）
-2. 转换为 HarmonyOS 格式
-3. 写入 `entry/src/main/resources/`
 
 **记录到 brief**:
 

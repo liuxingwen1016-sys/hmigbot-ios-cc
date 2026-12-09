@@ -1,12 +1,10 @@
 ---
 name: i2h-init
-description: Initialize iOS → HarmonyOS migration project. Confirm paths and settings.
+description: Initialize an iOS → HarmonyOS migration project. 用于初始化鸿蒙化项目、探测源码和开发环境。
 ---
-## 调用参数与工具边界（原 Claude Code frontmatter 迁移）
+## 调用约定（原 Claude Code frontmatter 迁移）
 
-> 下列参数格式与操作边界由已移除的 frontmatter 字段迁移而来，在此以 body 指引形式保留、作为行为约束遵守。
-
-- **允许的操作类型**（作为行为约束遵守、非硬性权限）：执行 shell、读取文件、编辑文件、写文件。
+- **流程使用的操作**：执行 shell、读取文件、编辑文件、写文件。权限与审批遵循当前 Codex 会话。
 
 ## Goal
 
@@ -141,7 +139,7 @@ Generate complete detection report:
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 iOS Project
-  Path: /Users/xxx/cuike-ios
+  Path: /Users/xxx/demo-ios
   Status: ✅ Xcode project detected
   
 HarmonyOS Project
@@ -149,7 +147,7 @@ HarmonyOS Project
   Status: ✅ HarmonyOS project detected
 
 App Name
-  Detected: Cuike
+  Detected: DemoApp
   Source: Info.plist
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -180,6 +178,8 @@ hdc
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ```
+
+If the developer explicitly supplied a different HarmonyOS bundle ID, include that literal ID in the confirmation summary. Carry forward a previously confirmed `target_bundle_id` when reinitializing the same target project unless the developer replaces it. Use the resolved iOS identity by default.
 
 Then **ask only once**:
 
@@ -222,7 +222,7 @@ Or enter: done (finish editing)
 For each selected item, ask for new value:
 
 ```
-ios current value: /Users/xxx/cuike-ios
+ios current value: /Users/xxx/demo-ios
 New value (or keep): <user input>
 ```
 
@@ -257,15 +257,17 @@ Update `.migbot/config.json`:
 }
 ```
 
+For an explicitly approved different HarmonyOS identity, add `target_bundle_id` with the confirmed literal ID to this object. Keep the resolved iOS bundle ID as the source identity during preflight.
+
 ## 6. Final report
 
 ```
 ✅ Configuration confirmed and saved
 
 Configuration summary:
-  iOS project: /Users/xxx/cuike-ios
+  iOS project: /Users/xxx/demo-ios
   HarmonyOS project: .
-  App name: Cuike
+  App name: DemoApp
   
 Tool status:
   iOS: ✅ Xcode + xcrun + simctl
@@ -281,3 +283,9 @@ If any tool is missing, add note:
 ⚠️  hdc not set, device verification will be unavailable.
    Can re-run $i2h-init later to reconfigure.
 ```
+
+### Source-first bundle identity (source-ios-v1)
+
+New initialization writes `"bundle_identity_policy": "source-ios-v1"`. After confirming paths, run `.migbot/bin/i2h bundle-identity prepare --project-root .`. Show the source application's Bundle ID, target/configuration, expected HarmonyOS ID and any explicitly confirmed exception. Use the source ID verbatim. Never infer `target_bundle_id` from a HarmonyOS template, an existing app.json5 or a signing profile. Retain a previously confirmed exception.
+
+Unique application targets, including generated Info.plist, resolve automatically. Multiple application targets or different configuration IDs require developer selection: `--xcode-project App.xcodeproj --target App --configuration Release`. Unknown variables/conditional identity or incompatible naming remains BLOCKED; do not invent, normalize or lowercase identifiers. Save evidence at `spec/.i2h/bundle-identity.json`. Upgrade installation preserves existing config bytes. An existing approved project's identity change requires the normal Spec/Plan increment; do not rewrite its current approval.

@@ -15,7 +15,7 @@
 | `eval()` | 搜索 `\beval\s*\(`，确认动态执行调用 | ERROR | 动态执行风险 |
 | `aboutToAppear` 中获取路由参数 | 定位 `aboutToAppear` 方法，复核其中的 `pathInfo` 参数读取 | ERROR | 生命周期错误用法 |
 
-### iOS 特有检查（9 项）
+### iOS 特有检查（10 项）
 
 详见 [iOS 特有检查规则](ios-specific-checks.md)。
 
@@ -30,6 +30,7 @@
 | `NotificationCenter` | 搜索 `NotificationCenter`，确认是否为通知中心 | WARN | 需改为 Emitter 事件机制 |
 | `UserDefaults` | 搜索 `UserDefaults`，确认是否为本地存储 | ERROR | 必须改为 Preferences |
 | `UIKit` / `SwiftUI` 导入 | 搜索 `import UIKit` / `import SwiftUI`，确认导入语句 | ERROR | iOS UI 框架，迁移未完成 |
+| Swift 字符串字素边界 | 核对通过 `Array.from` 实现的 Swift `String.count` / `prefix` 迁移 | WARN | Unicode 码点与字素簇的计数和切分可能不同 |
 
 ### 执行方式
 
@@ -66,329 +67,74 @@
 
 WARN 只附报告，不单独触发修复回环。没有找到应验证的源码时记录输入缺口，不能以零命中判 PASS。
 
+### 扫描器和调用器的输入合同
+
+`ios_static_analyzer.py` 建立一次 `.ets` 候选清单供全部 16 条规则使用，排除 `oh_modules`、`node_modules`、`build`、`.hvigor`、版本控制和工具配置／缓存目录（含 `.migbot`），以及各模块 `src/test`、`src/ohosTest`。项目根下的 `spec/execution/dispatch` 是迁移派发的历史产物，也排除；不扩大为忽略所有名为 spec 的目录。普通多模块、平铺源码和名称仅包含保留词的目录仍扫描。清单及摘要写入 `source_scope`；它是按目录约定枚举的候选集合，不代表已解析构建图。若工程用保留目录存放生产码，需要人工明确该布局的有效源码范围，不能声称默认扫描覆盖这些目录。
+
+非排除位置的源码符号链接、空输入、读／遍历失败、非法 UTF-8、扫描期间集合或字节变化，以及 rg 异常、超时、损坏输出，都记为 `BLOCKED` 并产生 `INPUT.*` 的 ERROR。未执行规则记 `NOT_RUN`，不能显示零违规通过。退出码为 0（完整、无 ERROR）、1（完整、有生产 ERROR）、2（输入、执行或输出失败）。原 16 条规则及 WARN 级别保持。
+
+需要机器读取时明确使用 `--json`：
+
+```bash
+python3 scripts/ios_static_analyzer.py "$HOS_ROOT" --json --output check1.json
+python3 scripts/check1_runner.py --project-root "$HOS_ROOT" --output-dir "$HOS_ROOT/spec/verify/check1"
+```
+
+调用器为每次执行保留独立报告、日志和退出码，将旧固定报告移入该次目录保存，仅在本轮 JSON 通过根目录、规则集合、诊断数量和进程退出码一致性校验后发布 `check1_result.json`。无报告或矛盾报告记 ERROR，不复用旧 PASS。`e2e_verify.sh` 使用此调用器，不能以日志过滤管道的退出码判定检查器通过。该旧脚本其它检查仍有自己的验证边界，不因 CHECK-1 修复而认定完整 Verify 通过。
+
+完整 Verify 从 `spec/verify/check1/check1_result.json` 核验 CHECK-1 的 PASS，并将调用器的 `report_sha256` 写为报告中的 `static-analysis-sha256: <SHA-256>`。续跑只读重扫，以当前文件清单、摘要和全部诊断与存档核对。规范路径缺失才读取旧路径 `spec/verify/check1_result.json`。未写摘要的历史报告仍需通过同一重扫。归档无效、重扫失败或超时均记为 `UNVERIFIED`。
+
 ---
 
 ## CHECK-2：App 身份校验
 
 读取 iOS 源码的 `Info.plist` 和 HarmonyOS 的 `AppScope/app.json5`、模块配置及实际引用的字符串/图标资源；名称以 **init 锁定的 `.migbot/config.json` 的 `app_name`（即 ArkTS 应用显示名）** 为依据（名称修改权已锁定前移到 init；无 `.migbot/config.json` 或 `app_name` 为空时才回退项目已有 Spec 中的 App 名称）。
 
+在初始化时明确批准不同的鸿蒙包名时，以已确认的 `.migbot/config.json` 中的 `target_bundle_id` 为目标身份，同时保留原 iOS 包名。复验身份预检，并核对同一 HAP 的签名、包名和安装回执。应用配置、签名描述和设备回读均须匹配所选鸿蒙身份。
+
+在当前目标工程运行 `i2h-execute/scripts/identity_signing_preflight.py --project-root . --source-root <iOS工程> --output-json spec/verify/identity-signing-preflight.json`。Xcode 源包含变量或多个包名时，同时传入 `--source-bundle-id` 和选定应用 target 解析后的实际值。无明确覆盖时，复验以该源包名为准。
+
 ### 检查项
 
 | 项目 | 检查规则 | 判定 | iOS 数据源 | HarmonyOS 数据源 |
 |------|---------|------|-----------|----------------|
 | bundleName | 仍匹配 `com.example.*` | FAIL | `CFBundleIdentifier` | `app.json5` bundleName |
+| 包身份一致性 | 已确认的鸿蒙包名或默认源包名，与应用配置、签名描述或当前安装回读不一致 | FAIL | 解析后的 `CFBundleIdentifier` | `target_bundle_id`、预检及同一 HAP 的宿主回执 |
 | vendor | 仍为 `example` | FAIL | - | `app.json5` vendor |
 | versionName | 与 iOS 版本不一致 | WARN | `CFBundleShortVersionString` | `app.json5` versionName |
 | versionCode | 与 iOS 版本号不一致 | WARN | `CFBundleVersion` | `app.json5` versionCode |
 | app_name | 与锁定名称不一致 | FAIL | `CFBundleDisplayName` | string.json label |
-| 应用图标 | 不存在或引用错误 | FAIL | `Assets.xcassets/AppIcon` | layered-image.json |
+| 应用图标 | 实际声明的图标或分层引用不存在／错误 | FAIL | `Assets.xcassets/AppIcon` | App／主 Ability 的实际 icon 引用 |
 | 图标尺寸 | 前景/背景图 ≤ 1 KB | WARN | - | PNG 文件大小 |
 
-### iOS 配置读取
+### 自动基础配置预检
 
-#### Info.plist 解析
-
-使用 Python `plistlib`（标准库）解析 `Info.plist`：
-
-```python
-import plistlib
-from pathlib import Path
-
-def read_ios_info_plist(ios_project_root):
-    """读取 iOS Info.plist"""
-    info_plist_path = Path(ios_project_root) / "Info.plist"
-    
-    # 尝试多个可能的位置
-    if not info_plist_path.exists():
-        # 尝试 <Project>/<Project>/Info.plist
-        project_name = Path(ios_project_root).name
-        info_plist_path = Path(ios_project_root) / project_name / "Info.plist"
-    
-    if not info_plist_path.exists():
-        return None, "Info.plist not found"
-    
-    try:
-        with open(info_plist_path, 'rb') as f:
-            plist_data = plistlib.load(f)
-        
-        return {
-            'bundle_id': plist_data.get('CFBundleIdentifier', ''),
-            'display_name': plist_data.get('CFBundleDisplayName', plist_data.get('CFBundleName', '')),
-            'version': plist_data.get('CFBundleShortVersionString', ''),
-            'build': plist_data.get('CFBundleVersion', '')
-        }, None
-    except Exception as e:
-        return None, f"Failed to parse Info.plist: {e}"
+```bash
+python3 scripts/check2_identity.py --ios-root "$IOS_ROOT" \
+  --project-root "$HOS_ROOT" --output "$HOS_ROOT/spec/verify/check2_result.json"
 ```
 
-**支持格式**：
-- ✅ XML 格式（默认）
-- ✅ Binary 格式（plistlib 自动识别）
+目标 app 与所选 entry 模块主 Ability 的实际 label/icon 都要解析。模块资源优先于 AppScope 回退资源，不能用孤立的正确图标掩盖实际错误引用，也不要求直接 PNG 图标额外引用分层图。分层图依据实际 foreground/background 引用递归校验并拒绝环；实际 PNG ≤ 1 KB 附 WARN，不单独阻断。
 
-#### Assets.xcassets 解析
+缺少必要来源或目标配置记 PARTIAL；明确模板包名、example vendor、未经确认的目标覆盖、身份／锁定名称不匹配、实际资源引用错误记 FAIL。版本不一致仅 WARN。未记录锁定或 Spec 预期名称时注明未比较，不擅自用另一来源补写名称。报告记录读取文件摘要，并在结束前复核输入变化。
 
-解析 `Assets.xcassets/AppIcon.appiconset/Contents.json`：
+有多个应用 target 时用 `--source-plist` 选择相对来源根的主 Info.plist；必要时用 `--source-icon-set` 选 AppIcon.appiconset、`--module-root` 选相对鸿蒙根的 entry 模块。Xcode 变量通过 `--source-bundle-id`、`--source-version`、`--source-build` 传入所选 target 的解析值；这些值不能覆盖矛盾的源字面值。无 init 锁定名称时可用 `--expected-app-name` 传入已在 Spec 明确的名称，它不能覆盖 init 锁定值。
 
-```python
-import json
+完整 Verify 从 init 或 Spec 清单确定 iOS 来源根，两个路径同时存在时必须一致。重放归档中的选择、已解析变量、文件摘要和诊断，并对照已核验宿主回执的包名与版本。历史路径 `spec/verify/check2-result.json` 仅在规范路径缺失时使用。旧总报告可以不含摘要行，仍需重放；新总报告记录 `check2-identity-sha256: <SHA-256>`。Xcode 解析值沿用本次人工选择，自动回放核对已读原件与字面值。
 
-def read_ios_app_icon(ios_project_root):
-    """读取 iOS 应用图标信息"""
-    # 查找 Assets.xcassets
-    assets_path = Path(ios_project_root).rglob("Assets.xcassets")
-    
-    for asset_dir in assets_path:
-        appicon_path = asset_dir / "AppIcon.appiconset" / "Contents.json"
-        
-        if appicon_path.exists():
-            try:
-                with open(appicon_path) as f:
-                    contents = json.load(f)
-                
-                images = contents.get('images', [])
-                icon_files = []
-                
-                for img in images:
-                    filename = img.get('filename')
-                    if filename:
-                        icon_files.append({
-                            'filename': filename,
-                            'size': img.get('size', ''),
-                            'scale': img.get('scale', ''),
-                            'idiom': img.get('idiom', '')
-                        })
-                
-                return icon_files, None
-            except Exception as e:
-                return None, f"Failed to parse Contents.json: {e}"
-    
-    return None, "AppIcon.appiconset not found"
-```
+CLI 退出码为 0（该预检范围 PASS）、1（FAIL）、2（PARTIAL／报告输出失败）。配置是严格 JSON 时直接解析；JSON5 使用 Python json5 或当前可用 Node.js／DevEco JSON5 库，缺解析器时非通过，不使用 eval 或删注释的正则猜测配置。输出不得覆盖已读取的输入，已有报告另存保留。
 
-### HarmonyOS 配置读取
+旧 `e2e_verify.sh` 已接入该工具，支持对应的 `I2H_SOURCE_PLIST`、`I2H_SOURCE_BUNDLE_ID`、`I2H_SOURCE_VERSION`、`I2H_SOURCE_BUILD`、`I2H_SOURCE_ICON_SET`、`I2H_ENTRY_MODULE`、`I2H_EXPECTED_APP_NAME` 环境参数。其 CHECK-2 与整体返回码只表示来源和基础配置预检，摘要明确记录范围。报告中的 `signed_HAP_or_device_identity_verified=false` 表示该脚本未执行相应验证，不是等待反复运行变 true 的循环；签名、同一 HAP 与设备回读仍按本节前述独立路径核验。
 
-#### app.json5 解析
+### 实现入口与历史示例清理
 
-```python
-import json5  # 或使用 hjson
-from pathlib import Path
+以已交付的 `check2_identity.py` 为基础配置预检入口。它使用 plistlib 读取 XML／Binary Info.plist，显式处理多 target 与 Xcode 变量，解析所选模块主 Ability 的实际 label/icon，并记录被读取文件的摘要。不要复制历史示例中“删注释后 json.loads”、只读 module.label、固定 layered-image.json 文件名，或无锁定名称就擅自回退 iOS 显示名的旧逻辑；这些冲突示例已从当前参考中移除，原件保存在适配过程目录。
 
-def read_harmonyos_app_config(harmonyos_root):
-    """读取 HarmonyOS app.json5"""
-    app_json5 = Path(harmonyos_root) / "AppScope" / "app.json5"
-    
-    if not app_json5.exists():
-        return None, "app.json5 not found"
-    
-    try:
-        with open(app_json5) as f:
-            # 简单处理：移除注释后用 json 解析
-            content = f.read()
-            # 移除单行注释
-            lines = [line for line in content.split('\n') 
-                    if not line.strip().startswith('//')]
-            clean_content = '\n'.join(lines)
-            
-            data = json.loads(clean_content)
-            app = data.get('app', {})
-            
-            return {
-                'bundle_name': app.get('bundleName', ''),
-                'vendor': app.get('vendor', ''),
-                'version_name': app.get('versionName', ''),
-                'version_code': app.get('versionCode', 0)
-            }, None
-    except Exception as e:
-        return None, f"Failed to parse app.json5: {e}"
-```
-
-#### 应用名称读取
-
-```python
-def read_harmonyos_app_name(harmonyos_root):
-    """读取 HarmonyOS 应用显示名称"""
-    # 读取 module.json5 获取 label 资源 ID
-    module_json5 = Path(harmonyos_root) / "entry" / "src" / "main" / "module.json5"
-    
-    if not module_json5.exists():
-        return None, "module.json5 not found"
-    
-    with open(module_json5) as f:
-        content = f.read()
-        lines = [line for line in content.split('\n') 
-                if not line.strip().startswith('//')]
-        clean_content = '\n'.join(lines)
-        module_data = json.loads(clean_content)
-    
-    label_id = module_data.get('module', {}).get('label', '')
-    
-    # 解析资源 ID，如 $string:app_name
-    if label_id.startswith('$string:'):
-        string_key = label_id.replace('$string:', '')
-        
-        # 读取 string.json
-        string_json = Path(harmonyos_root) / "entry" / "src" / "main" / "resources" / "base" / "element" / "string.json"
-        
-        if string_json.exists():
-            with open(string_json) as f:
-                string_data = json.load(f)
-                
-            for item in string_data.get('string', []):
-                if item.get('name') == string_key:
-                    return item.get('value', ''), None
-    
-    return None, "Failed to resolve app name"
-```
-
-#### 图标检查
-
-```python
-def check_harmonyos_icon(harmonyos_root):
-    """检查 HarmonyOS 应用图标"""
-    # 检查 layered-image.json
-    layered_image = Path(harmonyos_root) / "AppScope" / "resources" / "base" / "media" / "layered-image.json"
-    
-    if not layered_image.exists():
-        return None, "layered-image.json not found"
-    
-    try:
-        with open(layered_image) as f:
-            data = json.load(f)
-        
-        foreground = data.get('foreground', '')
-        background = data.get('background', '')
-        
-        # 检查引用的文件是否存在
-        media_dir = layered_image.parent
-        
-        foreground_file = media_dir / foreground
-        background_file = media_dir / background
-        
-        results = {
-            'foreground': {
-                'exists': foreground_file.exists(),
-                'size': foreground_file.stat().st_size if foreground_file.exists() else 0
-            },
-            'background': {
-                'exists': background_file.exists(),
-                'size': background_file.stat().st_size if background_file.exists() else 0
-            }
-        }
-        
-        return results, None
-    except Exception as e:
-        return None, f"Failed to check icon: {e}"
-```
-
-### 比对逻辑
-
-```python
-def check_app_identity(ios_root, harmonyos_root, locked_app_name=None):
-    """执行 App 身份校验"""
-    issues = []
-    
-    # 1. 读取 iOS 配置
-    ios_info, error = read_ios_info_plist(ios_root)
-    if error:
-        issues.append({
-            'level': 'DEFERRED',
-            'item': 'iOS Info.plist',
-            'message': error
-        })
-        return issues
-    
-    # 2. 读取 HarmonyOS 配置
-    hos_config, error = read_harmonyos_app_config(harmonyos_root)
-    if error:
-        issues.append({
-            'level': 'FAIL',
-            'item': 'HarmonyOS app.json5',
-            'message': error
-        })
-        return issues
-    
-    # 3. 检查 bundleName
-    if hos_config['bundle_name'].startswith('com.example.'):
-        issues.append({
-            'level': 'FAIL',
-            'item': 'bundleName',
-            'message': f"仍为示例值: {hos_config['bundle_name']}",
-            'ios_value': ios_info['bundle_id'],
-            'expected': ios_info['bundle_id']
-        })
-    
-    # 4. 检查 vendor
-    if hos_config['vendor'] == 'example':
-        issues.append({
-            'level': 'FAIL',
-            'item': 'vendor',
-            'message': "仍为示例值: example"
-        })
-    
-    # 5. 检查版本
-    if hos_config['version_name'] != ios_info['version']:
-        issues.append({
-            'level': 'WARN',
-            'item': 'versionName',
-            'message': f"与 iOS 版本不一致",
-            'ios_value': ios_info['version'],
-            'hos_value': hos_config['version_name']
-        })
-    
-    # 6. 检查应用名称
-    hos_app_name, error = read_harmonyos_app_name(harmonyos_root)
-    if not error:
-        # 优先使用锁定名称
-        expected_name = locked_app_name or ios_info['display_name']
-        if hos_app_name != expected_name:
-            issues.append({
-                'level': 'FAIL',
-                'item': 'app_name',
-                'message': "与锁定名称不一致",
-                'expected': expected_name,
-                'actual': hos_app_name
-            })
-    
-    # 7. 检查图标
-    icon_info, error = check_harmonyos_icon(harmonyos_root)
-    if error:
-        issues.append({
-            'level': 'FAIL',
-            'item': 'app_icon',
-            'message': error
-        })
-    elif icon_info:
-        if not icon_info['foreground']['exists']:
-            issues.append({
-                'level': 'FAIL',
-                'item': 'foreground_icon',
-                'message': "前景图标文件不存在"
-            })
-        elif icon_info['foreground']['size'] <= 1024:
-            issues.append({
-                'level': 'WARN',
-                'item': 'foreground_icon',
-                'message': f"前景图标过小 ({icon_info['foreground']['size']} bytes)，疑似默认图"
-            })
-        
-        if not icon_info['background']['exists']:
-            issues.append({
-                'level': 'FAIL',
-                'item': 'background_icon',
-                'message': "背景图标文件不存在"
-            })
-        elif icon_info['background']['size'] <= 1024:
-            issues.append({
-                'level': 'WARN',
-                'item': 'background_icon',
-                'message': f"背景图标过小 ({icon_info['background']['size']} bytes)，疑似默认图"
-            })
-    
-    return issues
-```
+`ios_config_parser.py` 可继续用于单独查看 iOS 配置，但它自身不读取鸿蒙目标，不能替代目标身份预检。签名、HAP 和设备回读继续由前述独立入口及真实回执证明。
 
 ### 判定规则
 
+- 结合预检与当前 HAP 回执判定包身份一致性。明确不一致记录 FAIL。源包名、签名或当前安装回读缺失时记录 PARTIAL 或 DEFERRED。
 - **有明确 FAIL** → CHECK-2 **FAIL**
 - **仅因缺失输入无法完成必要判断** → CHECK-2 **PARTIAL/DEFERRED**
 - **其余** → CHECK-2 **PASS**，附 WARN 和不适用项说明
@@ -397,19 +143,22 @@ def check_app_identity(ios_root, harmonyos_root, locked_app_name=None):
 
 ---
 
-## 实现脚本
+## 已交付的实现脚本
 
-建议实现以下脚本：
+| 脚本 | 作用与范围 |
+| --- | --- |
+| `scripts/ios_static_analyzer.py` | 16 项静态规则及输入完整性诊断 |
+| `scripts/check1_runner.py` | 本次结构化静态报告和退出码消费 |
+| `scripts/check2_identity.py` | 来源与鸿蒙基础身份配置预检 |
+| `scripts/ios_config_parser.py` | 单独查看 iOS Info.plist／Assets，不是完整目标身份检查 |
+| `i2h-execute/scripts/identity_signing_preflight.py` | 来源、已确认目标与签名描述包名的独立绑定预检 |
 
-| 脚本 | 作用 | 优先级 |
-|------|------|--------|
-| `scripts/ios_static_analyzer.py` | 执行 15 项静态分析 | ⭐⭐⭐⭐⭐ |
-| `scripts/ios_config_parser.py` | 解析 iOS Info.plist 和 Assets | ⭐⭐⭐⭐⭐ |
-| `scripts/ios_icon_checker.py` | 检查图标文件 | ⭐⭐⭐⭐ |
-| `scripts/check_app_identity.py` | 完整身份校验流程 | ⭐⭐⭐⭐⭐ |
+`IOS.SWIFT_STRING_BOUNDARY` 提示显式 `string` 参数的辅助函数用 `Array.from` 计数或截断。
+按函数位置回查 Swift 的 `String.count` 或 `prefix`，再核对计数器、校验和截断的共同入口。
+该静态提示不代替实际的上限和上限加一用例。若源契约明确用码点，则保持原实现并记录依据。
 
 ---
 
 **版本**: v1.0  
 **创建时间**: 2024-11-03  
-**作者**: 模型 Opus 5.5
+

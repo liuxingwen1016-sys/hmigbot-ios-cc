@@ -1,4 +1,3 @@
-# Copy to .codex/config.toml when a project needs explicit Codex limits.
+# Add to a trusted project's .codex/config.toml when it needs a concurrency limit.
 [agents]
-max_threads = 6
-max_depth = 2
+max_concurrent_threads_per_session = 6

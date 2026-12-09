@@ -23,7 +23,6 @@ if _OS == "macos":  # idempotent; failure must not block execution
     except OSError:
         pass
 os.environ.setdefault("ARKTS_SKILL_DIR", _HERE)  # let bundled lib modules locate the real scripts/ dir
-_argv = [_EXE, "verify_arkui_safety", *sys.argv[1:]]
-if _OS == "windows":
-    sys.exit(subprocess.run(_argv).returncode)
-os.execv(_EXE, _argv)
+from arkui_sdk_events import run
+
+sys.exit(run(_EXE, sys.argv[1:]))

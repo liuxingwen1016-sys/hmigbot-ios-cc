@@ -1,6 +1,6 @@
 ---
 name: arkts-router-verify
-description: 静态验证并自动修复 Android→HarmonyOS 迁移的"页面路由跳转"。脚本各抽一张控件级导航图 (Android 的 startActivity/companion/Jetpack-Navigation/XPopup 弹窗，HMOS 的 router/ Navigation pushPathByName/CustomDialog)， 以 spec 的 ui-manifest 做权威页面映射，逐页对账，检出四维度路由问题并改 HMOS 源码： ① 目标页面是否存在 ② 目标弹窗是否存在（弹窗是一等路由目的地，按 dialog_specs 抽取规格重建） ③ 跳转按钮/文字/菜单项是否存在 ④ 触发点是否绑定了路由跳转/弹窗打开。修完再复检出报告。 只要用户想"验证路由跳转/导航迁移对不对"、"检查跳转按钮有没有/绑没绑路由"、"页面跳转漏没漏"、 "route verify"、"迁移后导航验证"，即使只说"检查跳转"、"验证导航"、"路由对账"，都应触发本 skill。 纯 UI 视觉/控件属性验证不归本 skill（那是 arkts-visual-verify / arkts-ui-verifier）。
+description: 静态核对 Android→HarmonyOS 页面路由、导航控件及弹窗。按 spec 权威映射检查页面和弹窗可达性、触发点与路由绑定，修复并复检。用于检查跳转、路由对账、route verify。
 ---
 # ArkTS-Router-Verify — 迁移路由跳转 静态验证 + 自动修复
 

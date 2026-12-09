@@ -16,7 +16,7 @@ body 只留分批规则（批数 = ceil(页数 ÷ BATCH_MAX)、按表序均分�
 **结算检查点**：每 Batch 末尾注入一个（批收尾结算：资源 sweep + brief，**无编译**；统一编译在 i2h-execute Base-7）。
 
 **BATCH_MAX 宿主表**（与后台派发参数对应）：
-- Codex = 20（目标区间 [12,20]，`run_in_background`，默认即后台）
+- Claude Code = 20（目标区间 [12,20]，`run_in_background`，默认即后台）
 - Codex = 8（目标区间 [6,8]，后台参数待确认→按同步）
 - DevEco Code = 10（目标区间 [8,10]，`background: true`，默认可用）
 
@@ -147,10 +147,10 @@ body 只留分批规则（批数 = ceil(页数 ÷ BATCH_MAX)、按表序均分�
 |-------------|---------------|---------|
 | NavigationView / NavigationStack | Navigation | 逻辑并入页面，路由统一管理 |
 | TabView / UITabBarController | Tabs + BarPosition.End | 转为 MainContainer + Tab 切换 |
-| Sheet / .sheet() | BindSheet | 模态弹窗 |
-| FullScreenCover | Navigation.pushPath | 全屏跳转 |
+| Sheet / .sheet() | bindSheet 或经批准的等价模态宿主 | 保留实际档位、取消、关闭及底页恢复 |
+| FullScreenCover | bindContentCover 或经批准的等价覆盖宿主 | 保留源触发状态、全屏覆盖和关闭后的底页状态 |
 | UINavigationController.push | Navigation.pushPath | 压栈导航 |
-| present (modal) | BindSheet / BindContentCover | 模态展示 |
+| present (modal) | bindSheet / bindContentCover / 锚点弹层 | 按实际 modalPresentationStyle、宿主和关闭行为选择 |
 
 ### 容器页面处理
 

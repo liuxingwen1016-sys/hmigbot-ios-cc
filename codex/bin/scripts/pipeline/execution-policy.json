@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "default_profile": "implementation",
+  "max_attempts": 3,
+  "profiles": {
+    "search": {"model": "gpt-6.2-sol", "effort": "low", "max_tokens": 60000, "timeout_seconds": 300, "read_only": true},
+    "deterministic": {"model": "gpt-6.2-sol", "effort": "low", "max_tokens": 60000, "timeout_seconds": 300, "read_only": true},
+    "implementation": {"model": "gpt-6.2-sol", "effort": "medium", "max_tokens": 240000, "timeout_seconds": 900, "read_only": false},
+    "complex": {"model": "gpt-6.2-astra", "effort": "medium", "max_tokens": 420000, "timeout_seconds": 1200, "read_only": false},
+    "expert": {"model": "gpt-6.2-astra", "effort": "high", "max_tokens": 480000, "timeout_seconds": 1200, "read_only": true}
+  }
+}

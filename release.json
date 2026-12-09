@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "distribution": "full-capability-clean",
+  "skills": 119,
+  "agents": 13,
+  "commands": 8,
+  "production_files": 2420,
+  "retained_production_bytes_unchanged": true,
+  "included_stages": [
+    "Init",
+    "Spec",
+    "Plan",
+    "Execute",
+    "Build",
+    "Verify",
+    "Retrospect"
+  ],
+  "prior_application_evidence_included": false
+}

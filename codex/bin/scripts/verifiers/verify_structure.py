@@ -100,9 +100,9 @@ if __name__ == "__main__":
             print(f"   ⚠️  {warning}")
 
     # 保存报告
-    report_path = os.path.join(os.path.dirname(hos_path), "spec/verify/structure-report.json")
-    os.makedirs(os.path.dirname(report_path), exist_ok=True)
-    with open(report_path, "w") as f:
+    report_path = Path(hos_path).resolve() / "spec/verify/structure-report.json"
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    with report_path.open("w", encoding="utf-8") as f:
         json.dump(results, f, indent=2)
 
     print(f"\n报告已保存: {report_path}")

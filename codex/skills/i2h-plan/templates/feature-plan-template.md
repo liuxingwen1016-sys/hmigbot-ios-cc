@@ -17,7 +17,7 @@
 - Total features: <N>
 - Total slices: <N>
 - Base tasks: <Base 层任务数>
-- 定位 / 工程锚点: <decision-ledger D0 摘要一行，不复述 ledger 正文>
+- 迁移范围: <获批 iOS 规格中的功能、页面或已批准范围引用，相应决策有记录时附账本锚点>
 
 ## Base 层（<N> tasks；执行序 Phase 0；Base-0/Base-7 blocking）
 detail: plans/base-plan.md
@@ -42,7 +42,7 @@ detail: plans/base-plan.md
   - blocking: true
 
 - Base-1: Models — 所有 entity / DTO 定义
-  - suggested_skills: [arkts-data-model]
+  - suggested_skills: [arkts-data-layer]
   - input: feature-base.md Models 段
   - output: entry/src/main/ets/models/*.ets
   - parallel_group: 1
@@ -222,6 +222,19 @@ export class User {
 - 自动保存 → 手动调用 store.executeSql()
 - 关系（一对多、多对多）→ 手动管理外键
 
+Base-2 在计划正文写明现有 owner 与 Context、复用或兼容决定、目标表和版本区间。逐项列出字段编码、
+默认值、关系及删除规则，兼容验收包含首装、旧库和部分升级后的复跑。按结构、数据事务、索引、
+版本、ready 的顺序编排。首装例外由本轮 Plan 审批绑定同一 UI 清单中的 `database_migration.stores`，
+填写 `owner_file`、`tables`、`mode` 及首装理由，保持范围可追溯。
+
+使用了本轮 Spec 持久化证据时，可以在同一 `database_migration.evidence` 写入：
+
+- `source_inventory` 为 `spec/.i2h/resources-inventory.json` 的 `file` 与 `sha256`，它绑定当前源模型与源生成 DDL 的状态。
+- `target_schema` 和 `target_migration` 各填写 `state`，取 `not_assessed`、`planned` 或 `defined`。使用 `defined` 时，`artifacts` 需为实际文件与摘要，例如共享规格中定义的目标表。
+- `runtime_evidence` 取 `not_run` 或 `tracked_by_native_verify`。设备证据沿用独立 Verify 回执。
+
+源生成 DDL 暂缺时可以批准已定义的目标 schema。Execute 复查这些输入的当前 SHA，并把五类状态分别输出。
+
 #### Base-3: Network（网络层）
 
 **iOS → HarmonyOS 映射**：
@@ -230,9 +243,9 @@ export class User {
 |---------|---------------|---------|
 | URLSession | @ohos.net.http | 原生 HTTP 客户端 |
 | Alamofire | http + 封装层 | 需自建封装 |
-| URLRequest | http.HttpRequest | 请求对象 |
+| URLRequest | 请求 URL 与 HttpRequestOptions | 保留方法、头、请求体、超时及调用方所有权 |
 | Combine (dataTaskPublisher) | Promise / async-await | 异步模式 |
-| URLSessionDelegate | http.on('headerReceive') | 回调监听 |
+| URLSessionDelegate | 按实际回调选择 Network Kit 或对应系统能力 | 响应头才对应 `headersReceive`。进度、取消、认证、后台传输分别核对。 |
 
 **拦截器映射**：
 - iOS: URLProtocol → HarmonyOS: 自建拦截器链
@@ -436,7 +449,7 @@ detail: plans/slices/slice-04-F004.md
 ```markdown
 ## Base 层
 - Base-1: Models
-  - suggested_skills: [arkts-data-model]
+  - suggested_skills: [arkts-data-layer]
   - input: ...
   ❌ 错误：索引不应展开 Base 任务
 ```

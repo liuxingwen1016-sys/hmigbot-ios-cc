@@ -1,0 +1,6 @@
+interface:
+  display_name: iOS 专用 · 悬浮玻璃标签栏
+  short_description: 迁移 iOS 悬浮玻璃底部标签栏，按 SDK 版本选择系统材质与兼容回退
+  default_prompt: 使用 $arkts-floating-tabbar，依据源标签栏截图与交互，在鸿蒙工程内实现悬浮玻璃标签栏并核验版本回退。
+policy:
+  allow_implicit_invocation: false

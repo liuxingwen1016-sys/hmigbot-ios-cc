@@ -4,50 +4,45 @@
 # grill #2：技术侧决策清零（HARD-GATE）
 
 > 本文件是 i2h-plan SKILL.md §7.2 的**完整执行规范**。SKILL.md 仅保留摘要 + 指针；执行到该步时 **MUST Read 本文件全文**。
-> 三道闸定位：本流程承载**闸 2（grill #2 技术侧）**；闸 1（grill #1 需求侧）在 i2h-spec Step C4.8，闸 3（AGENTS.md 同步）在 i2h-spec Step C4.8b。
-> checklist：`../i2h-spec/references/migration-decision-categories.md` C0–C17。
-> 前置：i2h-spec Step C4.8 grill #1 必须已完成，`spec/decision-ledger.md` 中至少含 D0 产出定位。
+> 本节复用 iOS Spec 的 Gate C、当前批准范围与实际决策。下文分流表和校验表定义本轮技术侧审查的类目。
 
 ## 7.2a 调用模式（严格）
 
-覆盖率校验（§7）通过后、§8 门控之前，**立即直接调用 `grill-with-docs`**（或显式 invoke `/grill-with-docs`），传入技术侧类目（C6–C11、C13–C14、C17）。
-
-**严禁**在调用前产生任何对话式征询语（"是否需要 grill"、"准备好了吗"、"是否调用"等）。grill 自身就是交互式流程，自己承担与用户的对话。
+覆盖率校验（§7）通过后、§8 门控之前，先用源码、已批准规格和现有账本消解可直接验证的选择。有未决的技术选择时直接调用 `grill-with-docs`，传入命中的技术类目（C6–C11、C13–C14、C17）及其待决项。各类均无待决项时记录审查结论，继续 §8。
 
 ## 7.2b 前置检查
 
 | 检查 | 失败动作 |
 |------|---------|
-| `spec/decision-ledger.md` 存在 | 阻断，提示先跑 i2h-spec |
-| ledger 含 D0 产出定位 | 阻断，提示回 i2h-spec Step C4.8 补 D0 |
-| ledger 状态 = `approved` | 阻断，提示先完成 spec Gate C 审批 |
+| §2 的 `pipeline_resume.py` 复核表明 `i2h-spec` 的 `complete` 为 `true` | 按 i2h-spec 的回执修复缺失、过期或未批准的上游产物 |
+| 迁移范围来自已批准的 iOS 页面和功能规格，账本中的相关前置决策有据可查 | 对无法确定或需要变更的范围按原审批规则处理。旧有效标记继续使用已封存的范围与已有决策 |
+
+把本轮技术决策和待修订项写入 Plan 草稿，获准后再合并到 `spec/decision-ledger.md`。续跑沿用经校验的 Spec 标记，已批准的原有范围和决策继续有效。
 
 ## 7.2c 必问 vs 自答 分流（grill 内部规则）
 
-> **无人值守（默认，见 [i2h-spec gate-handling.md](../../i2h-spec/references/gate-handling.md) §5）**：「先批量问用户 / 实时拷问」都不等待回复——
-> 视为用户无内部已知信息，按公开文档查询 + 决策卡「← 推荐」项自答，写 D 编号（`approval_source: default-policy`）。
-> 用户在对话里要求逐个确认时，才按下文提问。
+> **无人值守（默认，见 [Spec 门禁处理](../../i2h-spec/references/gate-handling.md#7-无人值守自动确认)）**：先用已有证据和公开文档完成可裁定的项，按决策卡记录默认决定及来源 `default-policy`。证据、权限或原审批仍有缺口时记录待决与阻断理由。交互模式按下文向用户确认。
 
 | 分流 | 适用类目 | 处理 |
 |------|---------|------|
-| **用户预知优先 + 残余文档查询 + 残余业务决策** | **C6 平台 API 无对等** / **C8 三方 SDK 策略** | **先批量问用户**："以下 iOS API / 三方 SDK 你是否有已知的鸿蒙等价物文档/链接/内部镜像可提供？" → 用户提供项写 ledger（来源=用户）→ 残余项 grill-with-docs 查文档 → 都找不到 ⚪ 按 `i2h-spec/references/default-policy.md` 默认：PD-* proposed 阻断、进 §8 确认表，占位/降级/砍/换或替代方案由用户改判。详细子流程见 §7.2d Step 0 |
+| **用户预知优先 + 残余文档查询 + 残余业务决策** | **C6 平台 API 无对等** / **C8 三方 SDK 策略** | **先批量问用户**："以下 iOS API / 三方 SDK 你是否有已知的鸿蒙等价物文档/链接/内部镜像可提供？" → 用户提供项记录来源 → 残余项 grill-with-docs 查文档 → 仍缺依据时以 `PD-* proposed` 记录阻断并纳入 §8 确认表，由对应审批处理占位、降级、删除或替代方案。详细子流程见 §7.2d Step 0 |
 | **用户预知优先 + 按链路分级问询**（v1.3） | **C17 API 契约与数据逻辑不确定项** | 输入 = `api-inventory.json` `uncertainties[]`（`status: open`），**按 `chain` 分组呈现，auth/登录链路置顶**。② 需真包项**批量索证**（后端文档/抓包/Postman/后端同事）：索到 → `answered` + ledger 事实段；索不到 → `needs_capture`（交 arkts-network-troubleshoot Phase 0.3 定向抓包）。③ 策略项**逐条 🔴 拷问**写 D 编号。**① 类不应出现在清单里**（出现即 api-inventory 产出质量问题，模型自答后回写并记 escape）。详见 §7.2d Step 0-C17 |
 | **实时交互拷问**（必须逐条问用户） | 🔴 类目：**C7 一锤定全局架构** / **C9 平台行为差异**（UX 退化逐项确认）/ **C13 签名 entitlement** / **C14 密钥安全**；以及任何 escape 候选 | 逐条问 → 答 → 写一条 D-编号 → 下一条。**单条流式，不允许批量填好再审批** |
-| **模型自答 + §8 摘要呈现** | 🔵🟡 类目：C10 后台行为基线方案 / C11 失败降级标准模式 | 模型自答 + 写 ledger「已自动决策」段 + 来源依据（文档链接） |
+| **模型自答 + §8 摘要呈现** | 🔵🟡 类目：C10 后台行为基线方案 / C11 失败降级标准模式 | 模型自答，列入草稿「已自动决策」段并附依据 |
 
 **判断原则**：三方库选型、API 选型、UX 偏好、签名/密钥/工程配置 — **必须先索取用户内部已知信息再决定**（不让模型瞎找）；纯文档可决的技术映射（基线行为、降级模式）— 模型自决但需在 §8 摘要列出供用户整体 veto。C17 的分级铁律同理：**② 索证不轰炸、③ 必问、① 不问** —— 把用户的注意力留给真正的决策级问题。
 
 ## 7.2d grill 流程
 
 ```
-加载 ../i2h-spec/references/migration-decision-categories.md C6–C11、C13–C14、C17 + 必问/自答分组
-  + spec/decision-ledger.md（grill #1 已产出的 D0 + D 编号）
+加载 §7.2c 分流表和现行审批模式
+  + 已批准的 iOS 规格范围及 spec/decision-ledger.md 中的已有决策
   + 双 plan（ui-plan.md / feature-plan.md / coverage-matrix.md）
   + 自动提取事实（Podfile / Package.swift 依赖清单 / api-inventory 三方 SDK 段 + iOS Framework API 引用
     + api-inventory.json 的 uncertainties[] / auth_model —— C17 输入）
   ↓
 Step 0（C6/C8 用户预知收集 · 阶段二，先于逐条 grill）：
-  前置读 spec/ref/hmos-references.md（若存在，spec Step 3.0c 阶段一已收集的用户预知）：
+  前置读 spec/ref/hmos-references.md（若存在，复用已收集的用户信息）：
     - 这是用户在 spec 阶段一次性提供的"通用 HarmonyOS 索引 + 厂商手册 + 内部资源"
     - 阶段二（本 Step）仅对**该文件未覆盖**的具体 API/SDK 项继续追问，避免重复要用户输入
   ↓
@@ -57,16 +52,16 @@ Step 0（C6/C8 用户预知收集 · 阶段二，先于逐条 grill）：
     - API 契约不确定项清单（C17 用）：api-inventory.json uncertainties[] 中 status=open 的条目，
       按 chain 分组（auth 链路置顶），每条带 tag(②/③) / question / candidates / impact
   对每项先查 hmos-references.md 中是否有对应条目：
-    · 命中 → 视为用户已提供，写入 ledger「事实」段，来源标"spec/ref/hmos-references.md#section"，跳过 grill
+    · 命中 → 视为用户已提供，记录事实及来源 "spec/ref/hmos-references.md#section"，跳过 grill
     · 未命中 → 进入下方批量呈现
   ↓
   对未命中项批量呈现给用户：
     "以下 API / SDK 在 spec/ref/hmos-references.md 未找到等价物记录，你是否有补充的链接 / 内部镜像 / 合作方未公开版本？"
   用户回复方式 → 后续处理：
-    · 提供链接 / 文档        → 写入 ledger「事实」段，user_provided=true（建议用户也同步追加到 spec/ref/hmos-references.md 以备后续 api-inventory 重跑复用）
+    · 提供链接 / 文档        → 记录事实和 user_provided=true（用户也可同步到 spec/ref/hmos-references.md）
                               该项后续 C6/C8 grill 跳过（已有答案）
     · 答"不知道" / 部分回答  → 剩余项标 needs_doc_lookup，进入下一步
-    · 答"全砍掉 / 不用"     → 直接写 ledger，C8 标 strategy=砍，跳过 C6/C8 后续
+    · 答"全砍掉 / 不用"     → 草稿记录用户选择，C8 标 strategy=砍，按范围审批处理
   ↓
 Step 0-C17（API 契约不确定项收口 · v1.3，紧接 C6/C8 之后）：
   注：backend-facts.md 能直接回答的项已在 api-inventory Phase 3 预销账（status=answered），
@@ -82,9 +77,9 @@ Step 0-C17（API 契约不确定项收口 · v1.3，紧接 C6/C8 之后）：
               → 回填 spec/baseline/dev_info.json（probe 可后补跑；仅测试凭证、建议 gitignore）
     ② 需真包项 → 批量索证："以下字段/逻辑源码推不准，你是否有后端接口文档 / 抓包样本 /
                 Postman 集合 / 可确认的后端同事？"
-      · 提供证据 → status=answered + resolution + ledger 事实段
+      · 提供证据 → status=answered + resolution + 草稿事实段
                   （建议用户同步补充到 spec/ref/backend-facts.md 备复用）
-      · 无证据   → status=needs_capture，写 ledger 运行期验证项段
+      · 无证据   → status=needs_capture，草稿记录运行期验证项
                   （交 arkts-network-troubleshoot Phase 0.3 定向抓包销账）
   ↓
   同步回写 api-inventory.json 的 uncertainties[]（status / resolution / resolved_by）
@@ -96,7 +91,7 @@ Step 0-C17（API 契约不确定项收口 · v1.3，紧接 C6/C8 之后）：
   - 实例存在 + C6/C8 且 user_provided=true → 跳过（已在 Step 0 解决）
   - 实例存在 + C6/C8 且 needs_doc_lookup → 走文档查询 fallback 链:
     · Step A: 检测 `harmonyos-development` skill 是否可用（Glob `**/harmonyos-development/SKILL.md`）
-    · Step B1（skill 可用且命中本地资料）→ 写 ledger，来源 = `harmonyos-development` skill + 原文路径
+    · Step B1（skill 可用且命中本地资料）→ 记录来源 `harmonyos-development` skill + 原文路径
       （适用域：相机 / 图片 / ArkUI 布局组件导航手势动画等；C6 系统能力侧命中率较高，C8 三方 SDK 命中率较低）
     · Step B2（skill 不可用 / 未命中）→ 降级 grill-with-docs 查公开文档/SDK仓/官网
     · Step C（仍查不到）→ ⚪ 默认 PD-* proposed 阻断 + §8 确认表行（C6: 替代方案 / C8: 占位降级砍换，由用户改判）
@@ -108,7 +103,7 @@ Step 0-C17（API 契约不确定项收口 · v1.3，紧接 C6/C8 之后）：
   - auth_model 含 unknown 字段但 uncertainties[] 无对应条目 → 补建 uncertainty 走 C17（api-inventory 产出质量缺口，记 escape）
   - 归不到任何类目 → escape，实时拷问 + 标新类目候选
   ↓
-追加到 spec/decision-ledger.md：
+先记在 Plan 草稿中，获准后合并到 spec/decision-ledger.md：
   - Step 0 用户提供的预知信息（事实段）
   - Step 0-C17 的收口结果（③ 项 D 编号 / ② 项事实段或运行期验证项段）
   - 新 D 编号决策（🔴 用户答案 + 🔵🟡 模型自答含来源）
@@ -310,7 +305,7 @@ iOS Framework API:
 3. UserNotifications → @ohos.notificationManager（官方文档）
 ```
 
-**写入 ledger**：
+**记录事实，审批后合并到账本**：
 ```markdown
 ## 事实段（用户提供）
 
@@ -358,7 +353,7 @@ iOS Framework API:
 
 #### 输出
 
-**追加到 decision-ledger.md**：
+**审批后追加到 decision-ledger.md**：
 ```markdown
 ## Grill #2 结果（技术侧）
 

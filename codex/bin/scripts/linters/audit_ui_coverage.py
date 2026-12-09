@@ -6,36 +6,35 @@
 from __future__ import annotations
 
 import os
-import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "findings"))
 from i2h_findings import make, replace_section
+from project_structure import project_structure_path, read_project_structure
 
 
 def audit_ui_coverage(project_root: str) -> list[dict]:
     """审计 UI 覆盖率"""
     findings = []
 
-    # 读取 project-info.json
-    project_info_path = os.path.join(project_root, "spec/.i2h/project-info.json")
-    if not os.path.exists(project_info_path):
+    project_info_path = project_structure_path(project_root)
+    if project_info_path is None:
         findings.append(make(
             "IOS.MISSING_REQUIRED_FILE",
             "spec",
-            "project-info.json",
+            "project-skeleton.json",
             "无法进行覆盖率审计：缺少项目信息"
         ))
         return findings
 
-    with open(project_info_path) as f:
-        project_info = json.load(f)
-
-    swiftui_views = project_info.get("swiftui_views", [])
-    uikit_vcs = project_info.get("uikit_vcs", [])
-
-    total_ui_files = len(swiftui_views) + len(uikit_vcs)
+    try:
+        project_info = read_project_structure(project_info_path)
+    except (OSError, ValueError) as exc:
+        findings.append(make("IOS.INVALID_PROJECT_STRUCTURE", "spec", project_info_path.name,
+                             f"无法读取项目信息 {exc}"))
+        return findings
+    total_ui_files = len(project_info["swiftui_views"]) + len(project_info["uikit_viewcontrollers"])
 
     # 检查 ui/ 目录
     ui_dir = os.path.join(project_root, "spec/baseline/ui")

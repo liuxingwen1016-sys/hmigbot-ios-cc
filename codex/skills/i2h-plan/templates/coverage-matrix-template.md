@@ -94,7 +94,7 @@ Generated: {ISO 8601 时间戳}
 | StatsView | chartView | ChartView | Slice 3 | ✅ 已归属 | page_0006.md 嵌入关系 |
 
 ## Skill Routing Map（各 slice Step 行 `suggested_skills+` 增量汇总）
-> 派生视图：从 `slices/*.md` 的 Step 行 `suggested_skills+:` 汇总，供一处审阅 skill 分布（L1 索引不承载 skill 路由）。默认映射（i2h-plan §4 表：3a=i2h-swiftui-converter/3b=arkts-state-manager/3c=arkts-data-layer/3d=arkts-state-manager）**不列**，只列差异化增量；无增量的 slice 省略。
+> 派生视图：从 `slices/*.md` 的 Step 行 `suggested_skills+:` 汇总，供一处审阅 skill 分布（L1 索引不承载 skill 路由）。默认映射（i2h-plan §4 表：3a=i2h-view-converter/3b=arkts-state-manager/3c=arkts-data-layer/3d=arkts-state-manager）**不列**，只列差异化增量；无增量的 slice 省略。
 
 | Slice | Feature | Step | suggested_skills+（增量） |
 |-------|---------|------|--------------------------|
@@ -248,7 +248,7 @@ size-1 组例外（无则省略本节）:
 
 | Step | 默认 suggested_skills |
 |------|---------------------|
-| Step 3a | i2h-swiftui-converter / i2h-uikit-converter |
+| Step 3a | i2h-view-converter |
 | Step 3b | arkts-state-manager |
 | Step 3c | arkts-data-layer |
 | Step 3d | arkts-state-manager |
@@ -257,7 +257,7 @@ size-1 组例外（无则省略本节）:
 
 | iOS 功能 | suggested_skills+ |
 |---------|-------------------|
-| Sign in with Apple | arkts-login |
+| 已核对的 Sign in with Apple，且已确认华为账号方案 | ios-apple-sign-in-to-huawei |
 | Apple Pay / StoreKit | arkts-payment |
 | CoreLocation | arkts-location |
 | MapKit | arkts-map |

@@ -413,8 +413,7 @@ class PRDGenerator:
             lines.append("|---|---|---|---|---|")
             for pr in config.public_requirements:
                 # 处理rules中的换行
-                rules_formatted = pr.rules.replace('
-', '<br>')
+                rules_formatted = pr.rules.replace('\n', '<br>')
                 lines.append(f"| {pr.category} | {pr.name} | {pr.involved} | {rules_formatted} | {pr.reason} |")
             lines.append("")
         else:
@@ -501,8 +500,7 @@ class PRDGenerator:
         lines.append("")
         lines.append("**文档结束**")
         
-        return "
-".join(lines)
+        return "\n".join(lines)
 
     def _generate_json(self, config: PRDConfig) -> str:
         """生成JSON格式PRD"""
@@ -542,15 +540,12 @@ class PRDAnalyzer:
         keps = []
         
         # 查找KEP表格
-        kep_table_pattern = r'\|\s*阶段\s*\|\s*场景类型\s*\|\s*涉及Actor\s*\|\s*KEP描述.*?
-((?:\|.*?\|\s*
-)+)'
+        kep_table_pattern = r'\|\s*阶段\s*\|\s*场景类型\s*\|\s*涉及Actor\s*\|\s*KEP描述.*?\n((?:\|.*?\|\s*\n)+)'
         kep_match = re.search(kep_table_pattern, self.content, re.MULTILINE | re.DOTALL)
         
         if kep_match:
             table_content = kep_match.group(1)
-            rows = [line.strip() for line in table_content.split('
-') if line.strip() and line.startswith('|')]
+            rows = [line.strip() for line in table_content.split('\n') if line.strip() and line.startswith('|')]
             
             for row in rows[1:]:  # 跳过表头
                 cells = [cell.strip() for cell in row.split('|')[1:-1]]  # 移除首尾的空单元格
@@ -574,15 +569,12 @@ class PRDAnalyzer:
         keis = []
         
         # 查找KEI表格
-        kei_table_pattern = r'\|\s*评估体系\s*\|\s*维度\s*\|\s*评估类型.*?
-((?:\|.*?\|\s*
-)+)'
+        kei_table_pattern = r'\|\s*评估体系\s*\|\s*维度\s*\|\s*评估类型.*?\n((?:\|.*?\|\s*\n)+)'
         kei_match = re.search(kei_table_pattern, self.content, re.MULTILINE | re.DOTALL)
         
         if kei_match:
             table_content = kei_match.group(1)
-            rows = [line.strip() for line in table_content.split('
-') if line.strip() and line.startswith('|')]
+            rows = [line.strip() for line in table_content.split('\n') if line.strip() and line.startswith('|')]
             
             for row in rows[1:]:  # 跳过表头
                 cells = [cell.strip() for cell in row.split('|')[1:-1]]
@@ -764,8 +756,7 @@ class PRDAnalyzer:
             lines.append(f"| {item} | {status_icon} {status['status']} |")
         lines.append("")
         
-        return "
-".join(lines)
+        return "\n".join(lines)
 
 
 class PRDValidator:
@@ -981,8 +972,7 @@ class PRDValidator:
                     lines.append(f"- {warning}")
                 lines.append("")
         
-        return "
-".join(lines)
+        return "\n".join(lines)
 
 
 def main():
@@ -1013,7 +1003,7 @@ def main():
         # 生成PRD
         generator = PRDGenerator()
         config = generator.load_config(args.config_file)
-        prd_content = generator.generate(config, format=args.format)
+        prd_content = generator.generate(config, output_format=args.format)
         
         output_path = args.output or f"prd_{config.metadata.version.replace('V', '')}.md"
         Path(output_path).write_text(prd_content, encoding='utf-8')

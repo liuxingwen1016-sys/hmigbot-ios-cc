@@ -1,4 +1,4 @@
-# AUTO-GENERATED launcher — the real implementation is compiled in ./bin/<platform>/.
+# Launch the original structural engine from the bundled platform distribution.
 import os
 import platform
 import subprocess
@@ -23,6 +23,22 @@ if _OS == "macos":  # idempotent; failure must not block execution
     except OSError:
         pass
 os.environ.setdefault("ARKTS_SKILL_DIR", _HERE)  # let bundled lib modules locate the real scripts/ dir
+if sys.argv[1:2] == ["iterate"]:
+    sys.path.insert(0, _HERE)
+    from ios_fv_scope import scoped_iteration
+    _scoped = scoped_iteration(_EXE, sys.argv[1:])
+    if _scoped is not None:
+        sys.exit(_scoped)
+    from loop_comparison import run_native_iteration
+    sys.exit(run_native_iteration(_EXE, sys.argv[1:]))
+elif sys.argv[1:2] == ["finalize"]:
+    sys.path.insert(0, _HERE)
+    from ios_fv_scope import require_current_finalization
+    try:
+        require_current_finalization(sys.argv[2:])
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError) as error:
+        sys.stderr.write("FV-1 finalization blocked: %s\n" % error)
+        sys.exit(3)
 _argv = [_EXE, "structural_loop", *sys.argv[1:]]
 if _OS == "windows":
     sys.exit(subprocess.run(_argv).returncode)

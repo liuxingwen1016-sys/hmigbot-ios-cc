@@ -1,6 +1,6 @@
 # iOS 特有检查规则详解
 
-本文档详细说明 CHECK-1 静态分析中的 9 项 iOS 特有检查规则。
+本文档说明 CHECK-1 静态分析中的 10 项 iOS 特有检查规则。
 
 ---
 
@@ -627,11 +627,15 @@ struct MyPage {
 
 ---
 
-## 实现建议
+## 10. Swift 字符串字素边界
+
+发现用 `Array.from` 按 Unicode 码点模拟 Swift `String.count` 或 `prefix` 时记录 WARN。结合来源及输入复核组合音标、国旗和由零宽连接符组成的 emoji，确认迁移后的计数与截断以字素簇为单位。
+
+## 实现参考
 
 ### 脚本实现
 
-建议在 `scripts/ios_static_analyzer.py` 中实现这 9 项检查：
+`scripts/ios_static_analyzer.py` 中定义了 10 项 iOS 规则。下面的历史示例涵盖前九项。
 
 ```python
 IOS_SPECIFIC_CHECKS = [
@@ -703,4 +707,4 @@ IOS_SPECIFIC_CHECKS = [
 
 **版本**: v1.0  
 **创建时间**: 2024-11-03  
-**作者**: 模型 Opus 5.5
+

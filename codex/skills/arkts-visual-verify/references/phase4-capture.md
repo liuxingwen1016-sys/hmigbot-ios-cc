@@ -108,14 +108,14 @@ hdc shell rm "<HMOS_LAYOUT>"
 
 <HARD-GATE>
 
-Anthropic 多模态 API 对单图最长边有 2000px 上限。现代模拟器截图（1320×2856 / 1440×3120 等）全部超限，**直接用 Read 工具读原图会抛 `API Error: An image in the conversation exceeds the dimension limit for many-image requests (2000px)`，触发后无法恢复，整轮对话必须从头开始**。
+视觉会话使用最长边不超过 1800px 的截图副本控制上下文消耗。需要正式证据的阶段按原件协议保留源图。
 
-上限设为 1800px（而非 1920px）是为了留 200px 安全余量，防止 sbs 拼图、JPEG 元数据膨胀、多图模式等边界情况下刚好超限。
+拼图和多图批次沿用这一读取尺寸。
 
-**规则（MUST 级，零容忍，任何一条违反都会导致不可恢复的 API 错误）**：
+**规则（截图预览尺寸）**：
 
 1. 每次 `screencap` / `snapshot_display` / `file recv` / `adb pull` **完成后立即**调用 `scripts/resize_screenshot.py` 把图片最长边压到 1800px；无论单页截图、rapid capture、中间 peek 图、debug 图，**一律走 resize**。**任何绕过 resize 直接读图的行为等同于 P0 bug**。
-2. Read 工具 / 多模态对比只能读 **resize 之后** 的文件。严禁读原始 `screencap` 输出、严禁读 `/tmp/` 或 `/sdcard/` 未 resize 的拉取产物。**违反此条 = 触发 API 2000px 限制 = 整轮对话作废**。
+2. Read 工具 / 多模态对比只能读 **resize 之后** 的文件。严禁读原始 `screencap` 输出、严禁读 `/tmp/` 或 `/sdcard/` 未 resize 的拉取产物。
 3. rapid capture 循环（每秒多帧抓过渡页）也必须在每帧拉取完立即 resize，**不能**留到循环结束批量 resize — 中途读 peek 图就会触发超限。
 4. 发现任何脚本、辅助工具产出未 resize 的图片，**停止一切操作**，先补 resize 再读，并回写修复到对应脚本。
 5. **resize 脚本失败（exit code != 0）时，禁止继续读图**。必须先修复 resize 环境（安装 Pillow / ImageMagick），确认 resize 成功后才能继续。

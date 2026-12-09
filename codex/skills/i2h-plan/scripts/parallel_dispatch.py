@@ -10,32 +10,45 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-_shared = Path(__file__).resolve().parents[3] / "bin/scripts/pipeline"
-if str(_shared) not in sys.path:
-    sys.path.insert(0, str(_shared))
+_root = Path(__file__).resolve().parents[3]
+for _shared in (_root.parent / ".migbot/bin/scripts/pipeline", _root / "bin/scripts/pipeline"):
+    if _shared.is_dir() and str(_shared) not in sys.path:
+        sys.path.insert(0, str(_shared))
 
 from bounded_workers import batch_items, run_bounded  # type: ignore
 
 
 def dependency_groups(items: Iterable[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     """Topologically batch features by ``depends_on`` with stable ordering."""
-    pending = {str(item.get("feature_id") or item.get("id")): dict(item) for item in items}
+    pending = {}
+    dependencies = {}
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise ValueError(f"items[{index}]: expected an object")
+        key = item.get("feature_id") or item.get("id")
+        if type(key) not in (str, int) or not str(key).strip() or str(key) in {"base", ""}:
+            raise ValueError(f"items[{index}]: expected a feature_id or id")
+        key = str(key)
+        if key in pending:
+            raise ValueError(f"duplicate dependency node: {key}")
+        deps = item.get("depends_on", [])
+        if not isinstance(deps, list) or any(type(dep) not in (str, int) for dep in deps):
+            raise ValueError(f"{key}.depends_on: expected a list of node IDs")
+        pending[key] = dict(item)
+        dependencies[key] = {str(dep) for dep in deps} - {"base", ""}
+    for key, deps in dependencies.items():
+        unknown = deps.difference(pending)
+        if unknown:
+            raise ValueError(f"{key}.depends_on: unknown nodes {', '.join(sorted(unknown))}")
     completed: set[str] = set()
     groups: list[list[dict[str, Any]]] = []
     while pending:
-        ready = [
-            item for key, item in pending.items()
-            if all(str(dep) in completed or str(dep) in {"base", ""} for dep in item.get("depends_on", []))
-        ]
+        ready = sorted(key for key in pending if dependencies[key] <= completed)
         if not ready:
-            # Preserve all remaining work and let the linter surface the cycle.
-            ready = [pending[key] for key in sorted(pending)]
-        ready.sort(key=lambda row: str(row.get("feature_id") or row.get("id")))
-        groups.append(ready)
-        for item in ready:
-            key = str(item.get("feature_id") or item.get("id"))
-            pending.pop(key, None)
-            completed.add(key)
+            blocked = ', '.join(sorted(pending))
+            raise ValueError(f"dependency cycle blocks nodes: {blocked}")
+        groups.append([pending.pop(key) for key in ready])
+        completed.update(ready)
     return groups
 
 
@@ -51,7 +64,11 @@ def dispatch_p1(
     all_results: dict[str, Any] = {}
     all_failures: dict[str, str] = {}
     all_checkpoints: dict[str, Any] = {}
-    groups = dependency_groups(items)
+    try:
+        groups = dependency_groups(items)
+    except ValueError as error:
+        return {"status": "BLOCKED", "dependency_errors": [str(error)], "groups": 0,
+                "completed": 0, "failed": 0, "results": {}, "failures": {}, "checkpoints": {}}
     for index, group in enumerate(groups, 1):
         outcome = run_bounded(
             group,

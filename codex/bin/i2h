@@ -9,6 +9,7 @@ it does not silently claim that a remote telemetry upload succeeded.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -32,8 +33,8 @@ SOURCE_SUFFIXES = {
     ".ets", ".ts", ".tsx", ".js", ".jsx", ".xml", ".proto",
 }
 EXCLUDED_DIRS = {
-    ".git", ".build", "DerivedData", "Pods", "Carthage", "node_modules",
-    "build", "dist", "out", "hvigorfile", ".gradle", ".idea", ".migbot",
+    ".git", ".build", ".agents", ".claude", ".codex", "DerivedData", "Pods", "Carthage", "node_modules",
+    "build", "dist", "out", "oh_modules", "hvigorfile", ".hvigor", ".gradle", ".idea", ".migbot",
 }
 
 
@@ -58,6 +59,174 @@ def app_name(path: Path | None) -> str:
     return path.name if path else ""
 
 
+def execute_source(config: dict) -> Path:
+    value = config.get("ios")
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("iOS source path is missing or invalid in .migbot/config.json; run i2h-init")
+    source = resolve_path(value).resolve()
+    if not source.is_dir():
+        raise ValueError(f"iOS source directory is missing or moved: {source}")
+    if not ((source / "Package.swift").is_file()
+            or any(project.is_file() for project in source.glob("*.xcodeproj/project.pbxproj"))):
+        raise ValueError(f"iOS source has no Xcode project.pbxproj or Package.swift: {source}")
+    for relative, key in (("spec/.i2h/resources-inventory.json", "project_root"),
+                          ("spec/baseline/ui-delivery-approved.json", "source_project_root")):
+        evidence = ROOT / relative
+        if not evidence.exists():
+            continue
+        receipt = json.loads(evidence.read_text(encoding="utf-8"))
+        if not isinstance(receipt, dict):
+            raise ValueError(f"invalid source binding in {relative}")
+        if key in receipt:
+            bound = receipt[key]
+            if not isinstance(bound, str) or not bound.strip():
+                raise ValueError(f"invalid source binding in {relative}")
+            if resolve_path(bound).resolve() != source:
+                raise ValueError(f"configured iOS source differs from {relative}: {source}; revalidate Spec and Plan")
+    return source
+
+
+def scoped_code_metrics(path: Path, suffix: str, excluded: set[str]) -> dict:
+    if not path.is_dir():
+        raise FileNotFoundError(f"source directory is missing: {path}")
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    files = lines = 0
+    for directory, folders, names in os.walk(path, onerror=fail):
+        folders[:] = [name for name in folders if name not in excluded]
+        for name in names:
+            file = Path(directory) / name
+            if file.suffix.lower() != suffix or file.is_symlink() or not file.is_file():
+                continue
+            with file.open(encoding="utf-8") as stream:
+                lines += sum(1 for _ in stream)
+            files += 1
+    return {"status": "MEASURED", "path": str(path), "files": files, "lines": lines}
+
+
+def resource_check_timeout(value: str) -> int:
+    """Bound one complete resource/source replay without hiding a stalled child."""
+    try:
+        seconds = int(value)
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError("resource-check-timeout must be an integer from 30 to 900")
+    if not 30 <= seconds <= 900:
+        raise argparse.ArgumentTypeError("resource-check-timeout must be from 30 to 900 seconds")
+    return seconds
+
+
+def cmd_execute_inputs(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="i2h execute-inputs", allow_abbrev=False)
+    parser.add_argument("--plan-format", choices=("indexed-v1", "legacy"), default="indexed-v1")
+    parser.add_argument("--resource-policy", choices=("static-v1", "legacy"), default="static-v1")
+    parser.add_argument("--resource-check-timeout", type=resource_check_timeout, default=300,
+                        help="bounded resource/source replay budget in seconds (30-900; default 300)")
+    args = parser.parse_args(argv)
+    try:
+        source = execute_source(load_config())
+        plan = ROOT / "spec/baseline/plans"
+        names = ("ui-plan.md", "feature-plan.md", "base-plan.md")
+        if args.plan_format == "legacy":
+            names = ("execution-plan.md",)
+        documents = {}
+        for name in names:
+            path = (plan / name).resolve(strict=True)
+            if not path.is_relative_to(ROOT.resolve()) or not path.read_text(encoding="utf-8").strip():
+                raise ValueError(f"empty or invalid Plan input: {name}")
+            documents[name] = str(path)
+        if args.plan_format == "indexed-v1":
+            slices = (plan / "slices").resolve(strict=True)
+            if (not slices.is_dir() or not slices.is_relative_to(ROOT.resolve())
+                    or not re.search(r"(?m)^[ \t]*(?:-[ \t]+)?plan_format[ \t]*:[ \t]*indexed-v1(?:[ \t]+#.*)?[ \t]*$",
+                                     (plan / "feature-plan.md").read_text(encoding="utf-8"))):
+                raise ValueError("indexed-v1 requires its feature-plan marker and slices directory")
+            documents.update(slices_dir=str(slices), slice_count=sum(p.is_file() for p in slices.glob("*.md")))
+        resources = {"status": "LEGACY", "resource_indexes": []}
+        if args.resource_policy == "static-v1":
+            script = next((p for folder in (".agents", ".claude")
+                           if (p := ROOT / folder / "skills/i2h-execute/scripts/check_resource_handoff.py").is_file()), None)
+            if script is None:
+                raise ValueError("missing installed Execute resource handoff")
+            call = subprocess.run([sys.executable, "-B", str(script), "--project-root", str(ROOT)],
+                                  capture_output=True, text=True, timeout=args.resource_check_timeout)
+            resources = json.loads(call.stdout)
+            if call.returncode or resources.get("status") != "PASS":
+                raise ValueError(resources.get("reason", "Execute resource handoff did not pass"))
+    except subprocess.TimeoutExpired as exc:
+        print(json.dumps({"status": "BLOCKED", "origin": "tool",
+                          "failure_code": "EXECUTE.RESOURCE_CHECK_TIMEOUT",
+                          "timeout_seconds": exc.timeout,
+                          "reason": f"Execute resource handoff timed out after {exc.timeout} seconds; "
+                                    "the wrapper ended the checker without a validation result.",
+                          "repair_hint": "Use --resource-check-timeout within 30-900 seconds, or run "
+                                         "the documented direct checker and retain its actual result. "
+                                         "A timeout is not a source, resource, or AGC verdict."}, ensure_ascii=False))
+        return 2
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        print(json.dumps({"status": "BLOCKED", "reason": str(exc)}, ensure_ascii=False))
+        return 2
+    print(json.dumps({"ios_source": str(source), "plan_format": args.plan_format,
+                      "resource_policy": args.resource_policy, "plans": documents, **resources,
+                      "status": "PASS"}, ensure_ascii=False))
+    return 0
+
+
+def cmd_retrospect_metrics() -> int:
+    config = load_config()
+    measurements = {}
+    try:
+        source = execute_source(config)
+        measurements["ios"] = scoped_code_metrics(source, ".swift", EXCLUDED_DIRS | {"Tests"})
+    except (OSError, ValueError, RuntimeError) as exc:
+        measurements["ios"] = {"status": "UNKNOWN", "files": None, "lines": None, "reason": str(exc)}
+    try:
+        target = resolve_path(config.get("harmonyos"), ROOT).resolve()
+        if target != ROOT.resolve():
+            raise ValueError(f"configured HarmonyOS path differs from the current project: {target}")
+        measurements["harmonyos"] = scoped_code_metrics(target / "entry/src/main/ets", ".ets", EXCLUDED_DIRS)
+    except (OSError, TypeError, ValueError, RuntimeError) as exc:
+        measurements["harmonyos"] = {"status": "UNKNOWN", "files": None, "lines": None, "reason": str(exc)}
+    measurements["receipts"] = retrospect_receipts()
+    print(json.dumps(measurements, ensure_ascii=False))
+    return 0
+
+
+def retrospect_receipts() -> dict:
+    runtime = Path(__file__).resolve().parent / "scripts/pipeline"
+    sys.path.insert(0, str(runtime))
+    sys.dont_write_bytecode = True
+    from marker_contract import file_sha256, normalize_hash, resolve_stage, validate_marker
+
+    root = ROOT.resolve()
+    try:
+        evidence = root / "spec/.i2h/target-input.json"
+        current = normalize_hash(json.loads(evidence.read_bytes()).get("target_input_sha256"))
+    except (OSError, ValueError, TypeError, AttributeError):
+        current = None
+    receipts = {"execute": {"status": "UNKNOWN"}, "verify": {"status": "UNKNOWN"}}
+    for stage in receipts:
+        try:
+            resolution = resolve_stage(root, f"i2h-{stage}")
+            if not resolution.paths:
+                continue
+            path = resolution.paths[0].resolve(strict=True)
+            if not path.is_relative_to(root):
+                continue
+            receipts[stage].update(path=str(path), sha256=file_sha256(path))
+            if stage == "verify":
+                receipts[stage]["status"] = "RECORDED_UNVERIFIED"
+            elif current:
+                result = validate_marker(path, "i2h-execute", expected_hash=current, allow_legacy=False, root=root)
+                receipts[stage]["validation"] = result
+                if result["valid"]:
+                    receipts[stage].update(status="BOUND", target_input_sha256=current)
+        except (OSError, ValueError, TypeError) as exc:
+            receipts[stage]["reason"] = str(exc)
+    return receipts
+
+
 def count_files(path: Path | None) -> tuple[dict[str, int], int]:
     by_type: dict[str, int] = {}
     total = 0
@@ -66,7 +235,7 @@ def count_files(path: Path | None) -> tuple[dict[str, int], int]:
     for candidate in path.rglob("*"):
         if not candidate.is_file() or candidate.suffix.lower() not in SOURCE_SUFFIXES:
             continue
-        if any(part in EXCLUDED_DIRS for part in candidate.parts):
+        if any(part in EXCLUDED_DIRS for part in candidate.relative_to(path).parts[:-1]):
             continue
         try:
             text = candidate.read_text(encoding="utf-8", errors="ignore")
@@ -147,7 +316,8 @@ def run_tool(args: list[str]) -> int:
 
 
 def usage() -> None:
-    print("Usage: i2h <count-lines|count-loc|mark-stage STAGE|validate|build|--help>")
+    print("Usage: i2h <count-lines|count-loc|execute-source|execute-inputs|retrospect-metrics|mark-stage STAGE|"
+          "validate|build|run-task|run-pipeline|feature-batch|component-choice|bundle-identity|--help>")
 
 
 def main(argv: list[str]) -> int:
@@ -155,8 +325,32 @@ def main(argv: list[str]) -> int:
         usage()
         return 0
     command = argv[0]
+    if command in {"component-choice", "bundle-identity"}:
+        script = "component_choices.py" if command == "component-choice" else "ios_bundle_identity.py"
+        here = Path(__file__).resolve()
+        candidates = (here.parents[2] / ".agents/skills/i2h-spec/scripts" / script,
+                      here.parents[1] / "skills/i2h-spec/scripts" / script)
+        entry = next((p for p in candidates if p.is_file()), None)
+        if entry is None:
+            print(f"Missing installed {command} runtime", file=sys.stderr)
+            return 127
+        os.execv(sys.executable, [sys.executable, "-B", str(entry), *argv[1:]])
     if command in {"count-lines", "count-loc"}:
         return cmd_count_lines()
+    if command == "execute-inputs":
+        return cmd_execute_inputs(argv[1:])
+    if command in {"execute-source", "retrospect-metrics"}:
+        if len(argv) != 1:
+            print(f"Usage: i2h {command}", file=sys.stderr)
+            return 64
+        if command == "retrospect-metrics":
+            return cmd_retrospect_metrics()
+        try:
+            print(execute_source(load_config()))
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"Execute source preflight: {exc}", file=sys.stderr)
+            return 2
+        return 0
     if command == "mark-stage":
         if len(argv) != 2:
             print("Usage: i2h mark-stage STAGE", file=sys.stderr)
@@ -164,6 +358,14 @@ def main(argv: list[str]) -> int:
         return cmd_mark_stage(argv[1])
     if command in {"validate", "build"}:
         return run_tool(argv)
+    runners = {"run-task": "run_codex_task.py", "run-pipeline": "run_pipeline.py",
+               "feature-batch": "feature_batch.py"}
+    if command in runners:
+        entry = Path(__file__).resolve().parent / "scripts/pipeline" / runners[command]
+        if not entry.is_file():
+            print(f"Missing installed Codex runner: {command}", file=sys.stderr)
+            return 127
+        os.execv(sys.executable, [sys.executable, "-B", str(entry), *argv[1:]])
     print(f"Unknown command: {command}", file=sys.stderr)
     usage()
     return 64

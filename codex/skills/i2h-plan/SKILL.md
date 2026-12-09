@@ -38,13 +38,21 @@ metadata:
 
 Pipeline 第二步（在 i2h-spec 之后、i2h-execute 之前）：spec 已审批 → 生成双计划（UI / 功能）→ 交 i2h-execute 执行。
 
+为必交单元声明 `routed_page`、`embedded` 或 `hosted_destination`。依据原 iOS 宿主、呈现方式和调用点，为每个 `embedded` 和 `hosted_destination` 槽位填写项目内相对 `.ets` 路径、ArkTS builder 和与单元输出一致的子组件符号。目标宿主可在 Execute 生成。清单校验、审批与恢复入口都会检查这些字段。
+
+`bindSheet` 与 `bindContentCover` 槽位的 `host_builder` 写承载子组件的 `@Builder`，也就是弹层调用的内容参数，如 `RootView.recipeSheet`。宿主的 `build` 负责挂载弹层。同一单元有多个宿主时逐项指定各自的内容 builder。验证或审批报 `MODAL_HOST_BUILDER_IS_BUILD` 时，根据报出的宿主文件及 integration 下标修订清单。既有批准清单续跑可读，该诊断列为警告，Execute 仍检查实际接线。
+
+草稿的 `presentation.swiftui_modal_hosts` 按视图声明列出 SwiftUI 弹层宿主、挂载方式与源码锚点。为每条记录填写目标宿主文件、内容 builder 与对应 `source_ref`。新草稿校验或审批报 `SWIFTUI_MODAL_HOST_SLOT_MISSING` 时补齐实际接线。既有批准清单的只读预检显示警告。修订时保留批准范围和验收证据，重新验证候选清单。
+
+同一个源自绘组件在多个页面的真实调用点出现时，在 UI 计划的共享组件项记录源声明锚点、调用页面与参数、目标文件和单一写入者。页面任务引用该文件，统一收尾核对各调用点的参数及接线。例如按源数据动态绘制的 Shape，其颜色分支和不同宿主尺寸属于组件契约。
+
 **禁止代码生成**：本阶段只产出计划，不写任何 `.ets` 代码（代码生成是 i2h-execute 职责）。
 
 ---
 
 ## 2. 输入
 
-读取 spec 产出物：
+先用本技能的 `scripts/pipeline_resume.py --project-root . --summary` 复核 `stages` 中 `i2h-spec` 的 `complete`。沿用本轮验收参数，完整验收传 `--full-acceptance`。Spec 未完成时按回执修复上游。通过后读取已获批的 Spec 产出物与 `spec/decision-ledger.md` 中的 Gate C 和相关决策。旧项目以现有机械校验认可的 Spec 标记续跑。
 
 ```
 spec/baseline/
@@ -60,7 +68,6 @@ spec/baseline/
 可选输入（存在时读取）：
 - `spec/baseline/api-inventory/` — API 事实源（Step 3c scope 与 suggested_skills+）
 - `spec/baseline/api-inventory/data-chains/chain-auth.md` — 登录链路契约（Step 4.3 数据链路扇出）
-- `spec/decision-ledger.md` — 决策记录（grill #1 产出的 D0 + 可选前置决策）
 - `spec/.i2h/ui-coverage-report.md` — UI 覆盖报告（存在时校验 status=PASS）
 
 ---
@@ -77,6 +84,7 @@ spec/baseline/
 3. **归属消歧**（owning_slice 裁决，4 条规则，见 [templates/ui-plan-template.md](./templates/ui-plan-template.md) §归属消歧）
 4. hub / 横切判定（见 §3b Step 5 隐式关系兜底）
 5. Slice 定号（Slice N ↔ F-ID 1:1）
+6. 核对 Base 需要的公共能力 F-ID。把它们交给 Base writer 的规格视图，作为共享章节之外的补充。
 
 **P1: 三写并行**（3 个 agents，单写者纪律）
 - Agent A: 生成 `ui-plan.md`（写权：仅此文件）
@@ -84,12 +92,17 @@ spec/baseline/
 - Agent C: 生成 `slices/*.md` + 直写 `placeholder-registry.md`（写权：plans/slices/* + spec/placeholder-registry.md）
 
 派发 prompt 模板见 [references/plan-dispatch.md](./references/plan-dispatch.md) §P1-A/B/C。
+各 writer 使用该模板中的 `plan_input_view.py` 角色读取规则。P0 和 P2 使用完整规格进行裁决和对账。
 
 P1 使用 `scripts/parallel_dispatch.py` 的依赖组调度，默认最多 4 个 worker。每个
 worker 只写自己的临时目录和 checkpoint，checkpoint 位于
 `spec/.i2h/checkpoints/plan/group-N/`，包含真实 UTC 起止时间、排队时间、retry、cache
-hit 和 usage。DeepSeek 单请求异常只重试失败 worker，并保留其他 worker 的结果。主线程
+hit 和 usage。单个请求异常时，只重试失败的 worker，并保留其他 worker 的结果。主线程
 按 feature/slice ID 稳定排序后一次性 merge，再执行 lint 和 gate。
+
+需要限定非交互 writer 的累计预算时，按 `.migbot/bin/scripts/pipeline/execution-policy.md`
+使用 `.migbot/bin/i2h run-task --background` 启动 worker。恢复和重试沿用同一 feature 的任务 ID。
+依赖交接时读回执，将实际用量和失败原因写入该 worker 的 checkpoint。
 
 **P2: 收拢**（主线程）
 1. 定组（parallel_group 分配，§3b Step 5）
@@ -117,7 +130,7 @@ checkpoint。产物格式、校验标准必须保持一致。
 ```
 批数 = ceil(页数 ÷ BATCH_MAX)
 BATCH_MAX 按宿主取表（见模板）：
-- Codex = 20（目标区间 [12,20]）
+- Claude Code = 20（目标区间 [12,20]）
 - Codex = 8（目标区间 [6,8]）
 - DevEco Code = 10（目标区间 [8,10]）
 ```
@@ -212,7 +225,7 @@ Base-0~7 任务清单、各任务 suggested_skills / input / blocking 的**权�
   - blocking: true
 
 - **Base-1: Models（数据模型）**
-  - suggested_skills: [arkts-data-model]
+  - suggested_skills: [arkts-data-layer]
   - input: feature-base.md Models 段
   - output: entry/src/main/ets/models/*.ets
   - parallel_group: 1
@@ -415,7 +428,7 @@ wires:
 
 ## 4. suggested_skills 标注规则
 
-当 `spec/ref/ios-style-triggers.json` 存在时，只消费与当前 page/source anchor 绑定的触发项。触发项是增量建议，不等价于已选定的原生 API。执行前必须按目标 SDK 探测结果选择原生实现或回退路径，不能因为样式名称包含 glass、sheet 或 toolbar 就全局加载对应 Skill。
+读取当前单元 `source_obligations.style_candidates` 及 [组件实现参考](../i2h-execute/references/ios-style-recipes.md) 里的对应条目。正式 UI Draft 冻结 `native_style_recipes` 中命中的技能及资料摘要。将这些技能名加入对应 Base 任务 `suggested_skills` 或 Slice UI 步骤 `suggested_skills+`，并把实际源状态、目标 SDK 分支和共享组件 owner 写进计划。候选的材质需基于批准状态确认。经批准的悬浮 Tab 使用 `tab_surface` 义务。
 
 根据 task 内容自动标注应使用的 Domain Skill。完整的 task→skill 主映射表（含登录 / 支付 / 推送 / 相机 / 地图 / 视频等 100+ 领域条目）见 [references/skill-binding-rules.md](./references/skill-binding-rules.md)，标注时读。下方两表是 body 必备的 Core 决策规则。
 
@@ -425,7 +438,7 @@ wires:
 
 | Step | suggested_skills |
 |------|-----------------|
-| Step 3a: UI 补充 | `i2h-swiftui-converter` / `i2h-uikit-converter` (agent) |
+| Step 3a: UI 补充 | `i2h-view-converter` (agent) |
 | Step 3b: ViewModel + 状态管理 | `arkts-state-manager` |
 | Step 3c: 数据层接入 | `arkts-data-layer` |
 | Step 3d/3e: 页面接线 + 切片级验证 | `arkts-state-manager`（worker 自身页内接线）；跨文件接线 / 结构验证由 i2h-closer 承担（group 模式），集中编译由 i2h-execute §5f 的 hmos-builder 承担；这些绑定均不在 plan 重复标注 |
@@ -456,7 +469,9 @@ Core：批数 = ceil(页数 ÷ BATCH_MAX)、按表序均分（页面依赖不参
 
 ## 6. 存储
 
-所有 plan 存储在 `spec/baseline/plans/` 目录下；占位符注册表在 `spec/` 根目录（plan 期直写）：
+所有 plan 存储在 `spec/baseline/plans/` 目录下。交给 Execute 的双计划使用
+`spec/baseline/plans/ui-plan.md` 和 `spec/baseline/plans/feature-plan.md`。
+占位符注册表在 `spec/` 根目录（plan 期直写）。
 
 ```
 spec/
@@ -493,13 +508,14 @@ Plan 生成完毕后，必须执行覆盖率校验，确保所有功能都被 pl
    - `trigger_condition` 是否命中 [templates/placeholder-registry-template.md](./templates/placeholder-registry-template.md) 中的白名单格式（含第 6 类 `Slice {N} Step {3c|3d}`），且不含黑名单关键词
    - `kind` 必须是 `thirdparty-sdk` 或 `forward-ref`；`kind=forward-ref` 必须含 `resolve_by`
 7. **Complex Slice anchor 校验（直接读 feature spec）**：对全部 `complexity: complex` 的 feature：
-   - spec 顶部必须含 `ios_source_anchors` 段且非空；slice 文件的 `ios_source_anchors_ref.count` 与之一致
-   - 每条 anchor 的 `path` 在 iOS 源码目录下必须实际存在（逐路径 `test -f`）
-   - role 必须是 i2h-spec Step C4-pre 定义的 iOS 角色类型之一（view/view_controller/viewmodel/store/service/repository/manager/coordinator/delegate/util/data_model）
+   - `ios_source_anchors_ref.source` 指向本 Slice 的 Feature ID 对应的 Spec；`count` 等于该 Spec 的 `ios_source_anchors.primary_files` 文件数
+   - 各路径相对于 `i2h-init` 已确认的 iOS 源目录，必须为该目录内的实际文件
+   - 旧版锚点列表按记录计数，保留每条 `path` 和 `role` 校验（view/view_controller/viewmodel/store/service/repository/manager/coordinator/delegate/util/data_model）
 8. **跨切片接线归属检测**：交叉读全部 feature spec「## 对接点」段，产出全局 `(文件, handler, slot?) → owning_slice` 接线归属映射（slot 仅撞键时填），写入 coverage-matrix `Wiring Ownership Map` 段、供 converter 算 `resolve_by`：
    - 非首切片 handler 必须在其 owning Slice 生成显式 `cross_slice_edits:` 条目 `{file, handler, slot?, resolve_by}`；**slot 填充类例外**——归属由 `wires` embed 条（含 resolve_by）体现，不入 cross_slice_edits（禁双登）
    - 校验：每个含「## 对接点」段的 feature，其 owning Slice 的 `integration_points_ref` 必须指向该 spec 段；非首切片 handler 另须 `cross_slice_edits` 显式认领
-   - **组件嵌入归属**：`ui-manifest.md` 子组件表 ∪ `ui/page_NNNN.md` 嵌入关系（两源并集），每条「父页 ⊇ 子页」须在子页 owning Slice 的 `wires:` embed 条体现
+   - **组件嵌入归属**：`ui-manifest.md` 的「子组件嵌入关系」表采用 `父页面 | Slot | 子组件`。`ui/page_NNNN.md` 的「组件嵌入关系」可省略父页面列，使用正文所属页面。两源求并集。同一条关系由子组件的 `owning_slice` 通过实际 `wires` embed 条认领。
+   - 对接点若已有明确的目标文件和首建归属，可在 Feature Spec「对接点」下用 `file | handler | slot | creator_slice` 表登记目标。文件用项目相对 ArkTS 路径，`creator_slice` 用明确的 F-ID 或 `Base`。同一 handler 的不同 slot 独立核对。缺少结构化归属输入的历史方案在该专项显示未评估。
 9. **骨架审计预演（plan 期静态，仅 WARN 不阻断）**：扫 registry plan 期条目 location，同 .ets 文件 ≥5 个 P-ID → WARN（整页占位嫌疑，建议拆 Slice 或标 deferred）
 10. **数据链路层扇出校验（chain-auth.md 存在时）**：chain-auth §5.1 层清单逐层确认已被 Step 4.3 注入某任务 `data_chain_refs:`（每层 ≥1 落点）；任一层无落点 → 阻断
 11. **分层校验（5 项，indexed 布局专有）**：
@@ -534,7 +550,7 @@ Plan 生成完毕后，必须执行覆盖率校验，确保所有功能都被 pl
 
 **完整规范见 [references/grill-2-decision-gates.md](./references/grill-2-decision-gates.md)**（本节仅摘要）。
 
-覆盖率校验通过后、§8 门控之前，**立即直接调用 `grill-with-docs`**，传入技术侧类目（C6–C11、C13–C14、C17）。
+覆盖率校验通过后、§8 门控之前，复用已发生的决策，按实际命中的技术侧类目（C6–C11、C13–C14、C17）做评审。有待解决的技术选择时调用 `grill-with-docs`。各类均无待决项时记录审查结果后进入 §8。
 
 **必问 vs 自答分流**：
 - **用户预知优先**（C6/C8）：先批量问用户已知信息 → 残余项查文档 → 仍残余按默认策略
@@ -551,9 +567,55 @@ Plan 生成完毕后，必须执行覆盖率校验，确保所有功能都被 pl
 
 ## 8. 审批（可选）
 
+项目要求 CHECK-3 高还原试点时，用 `scripts/check3_alignment.py` 为已批准 UI 清单生成独立草案。每条义务绑定负责单元、状态、iOS 原件、对应关系和双端验证方式。收到用户确认后，用同一草案的 SHA-256 和确认引用写入 `spec/baseline/plans/check3-alignment-obligations.json`。两次生成都校验全量批准范围。输入及后续使用见 [CHECK-3 对齐义务](../i2h-execute/references/check3-alignment.md)。
+
+建立逐态视觉验收计划时，按 [逐态 CHECK-3 验收标准](../i2h-execute/references/check3-visual-standard.md) 绑定全部批准状态的状态栏、应用图标和适用材质。用户接受具体局部偏差时，按比较 ID、区域和原始测量项登记批准并使用同一草案审批。
+
+需要传递材质、图标或布局的具体规格时，把 [逐态 UI 还原规格](../i2h-execute/references/ios-style-fidelity.md) 加入同一意图的 `style_sections`，纳入草案摘要与独立审批。可以单独启用规格引用，也可以与既有义务同时批准。
+
+新草案沿用单元 `source_obligations.migration_review` 的命中项。为实际风险指定目标宿主、状态 owner、空间分配或生命周期策略，并从已有 CHECK-3/4/5 为该策略选复验方式。只有适用于当前状态且获批的要求才进入正式验收。已有批准产物可以按原范围续跑。
+
 **MUST Read**: [templates/gate-output-template.md](./templates/gate-output-template.md)
 
-双计划生成后输出审批摘要；默认无人值守按 i2h-spec gate-handling.md §5 自动确认后进入 i2h-execute，用户要求逐个确认时等人工审批。
+双计划生成后输出审批摘要。默认无人值守按 [Spec 门禁处理](../i2h-spec/references/gate-handling.md#7-无人值守自动确认) 的规则记录本轮 Plan 审批。用户要求逐个确认时等人工审批。获准后合并本轮技术决策，保留原 Gate C 及已有有效决策，再封存 Plan 回执。
+
+**Codex 人工审批运行（HARD-GATE）**。协调器要求准备人工审查时，完成现有覆盖率校验、
+技术决策和验收绑定，生成 §9 的需求索引与覆盖索引。把双计划、必要共享依赖、技术决策、
+覆盖与占位风险的摘要写入 `spec/baseline/plans/plan-approval.md`，使用现有决策账本和占位登记，
+保留 Gate C 决策。UI 交付清单保留 `draft`，并完成下述验证步骤。
+结束本轮 Plan worker，把候选交给协调器。人工作出决定后，由协调器封存正式 Plan；
+Plan worker 在此交接不执行 `approve`、不写 Plan 完成标记，也不执行 §10 或进入 Execute。
+从项目直接调用本 Skill 时，若本项目已有待审的人工运行，先通过已安装协调器读取候选。
+原运行的显式修改请求是重新派发 Plan 的入口。
+
+UI 交付清单只编写一次，保存到 `spec/baseline/ui-delivery-approved.json`，初始状态为
+`draft`。审批前用 `ui_delivery.py validate --receipt-only` 留存验证结果和候选摘要。
+覆盖检查按此清单统计必交页面，并报告排除数。UI 计划使用带类名的页面 ID，或在分页表格中同时写编号和类名。
+完成单元、状态与到达方式后，对同一 draft 执行 `ui_delivery.py pair-states`，
+使用相同的 `--inventory` 和 `--out` 路径生成缺少的视觉配对。
+共享状态由 Plan 明确指定配对 owner。历史源测试旅程保留在 `behavior_journeys`，
+按验收绑定规程关联 AC 和设备证据。生成配对后再执行验证与审批。
+当流水线选择 `--require-runtime-plan` 时，把该参数传给下面两条命令。
+审批前即校验视觉配对覆盖，续跑使用同一规则复核。
+若本轮沿用已批准的正式视觉范围，审批前用 `ui_delivery.py compare-formal-scope --project-root . --before <上轮批准清单> --after <本轮草稿> --out <范围回执>`。
+
+严格运行时计划的单元和状态 `source_refs` 要绑定源根内的原生文件 SHA-256。保留源锚点行号，从本轮已冻结的源证据补齐摘要，再运行严格验证。摘要缺失、无法读取或与当前源文件不符都会在审批前报告，不能把缺摘要留给 Execute 派发。
+按源组件与状态 ID 对账，页面和 owner 编号变化不影响同一正式状态。回执列出的缺项需补齐或按已有范围变更流程核对后再审批。不同状态名的语义等价需源端复核。
+调用方可把上轮批准清单的副本固定在本项目内，再在 `.migbot/config.json` 设置 `prior_ui_approval` 对象，含相对于项目根的 `path` 和文件的 `sha256`。设定后，校验、审批及续跑预检自动按该范围检查；保留输入、摘要与缺项诊断。
+取得确认引用后原子更新同一文件到 `approved`。验证失败或未确认时保留候选原样。
+草稿中有 `presentation.swiftui_tab_roots` 时，逐条按源码确认目标宿主和 builder，
+把对应的 Swift 锚点写入 `integration.source_ref`。验证报
+`SWIFTUI_TAB_HOST_SLOT_MISSING` 时，补齐该页的宿主接线后再审批。
+
+```bash
+python3 .agents/skills/i2h-plan/scripts/ui_delivery.py validate --project-root . \
+  --inventory spec/baseline/ui-delivery-approved.json --receipt-only \
+  --out spec/.i2h/ui-delivery-validation.json
+python3 .agents/skills/i2h-plan/scripts/ui_delivery.py approve --project-root . \
+  --inventory spec/baseline/ui-delivery-approved.json \
+  --validation-receipt spec/.i2h/ui-delivery-validation.json \
+  --confirmation-ref "$APPROVAL_REF" --out spec/baseline/ui-delivery-approved.json
+```
 
 摘要包含：
 - UI 转换计划（总页面 / 批次 / low confidence 页面）
@@ -562,6 +624,22 @@ Plan 生成完毕后，必须执行覆盖率校验，确保所有功能都被 pl
 - Placeholder Registry（总条目）
 - 骨架审计预演（WARN）
 - grill #2 决策清单
+
+本轮范围已有真实 UITest 或 Hypium 用例时，在 Plan 审批前按
+[原生验收绑定](./references/acceptance-plan.md) 写入场景断言或 Hypium 套件与用例。
+AC要求共享JSON文件更新或清除时，按[受保护文件证据](references/native-file-evidence.md)同时绑定原生UI步骤和文件谓词；截图或采集器PASS不替代数据结果。
+运行时无障碍属性未被标准UITest导出时，按[原生inspector属性证据](references/native-inspector-evidence.md)补采，保留UI谓词与原范围；属性证据不替代实际读屏或系统操作。
+先用 `acceptance_plan.py preflight --draft <草稿>` 查看完整 AC 分母、绑定分类和缺项示例，
+再用 `acceptance_plan.py seal` 写入计划。将结果路径、未绑定数量和待验证范围纳入原审批摘要。
+本轮要求完整功能回放且已有确认的场景清单时，在同一草稿的 `planned_cases` 中按 runner
+顺序列出全部必跑场景，把清单及总数纳入同一审批摘要。Verify 按此范围累计同签名包的分段回执。
+已有批准的目标设备范围时，读取 `.migbot/config.json` 中 `prior_behavior_approval`
+指向的独立快照。草稿按原顺序保留全部目标场景，iOS 源旅程用于提取行为依据。预检、
+封存与续跑会拦截缺失、新增和换序。需变更范围时沿用本阶段的原审批，确认后更新快照引用。
+
+按[平台能力计划](./references/platform-capabilities.md)识别已冻结的源平台能力，选定目标实现并绑定
+相关 AC。审批摘要列出每项能力和目标实现。使用 `validate_platform_capabilities.py validate`
+核对候选。发现结果为空时也要保留经校验的空清单。
 
 用户可以：
 - 直接确认 → 进入 i2h-execute
@@ -588,9 +666,14 @@ execute coverage lint 只消费这两个索引，并从 packet 的
 创建 `spec/baseline/plans/complete.txt` 作为 **schema-2 JSON marker**。按照
 [marker-contract.md](./references/marker-contract.md) 调用
 `marker_contract.write_marker()`，传入 `stage="i2h-plan"`、当前
-`target_input_sha256`，以及最终 plan 和已审批的 schema-2 UI delivery JSON
+`target_input_sha256`，以及最终 plan、已审批的 schema-2 UI delivery JSON 和本轮已生成的
+`acceptance-plan.json`、`spec/baseline/plans/platform-capabilities.json`
+以及 `spec/.i2h/requirements-index.json` 和 `spec/.i2h/plan-coverage.json`
 （文件必须已落盘）。不要再写 `i2h-plan completed at ...` 纯文本；marker
 本身不能作为 artifact。
+
+恢复入口会从当前 feature 和 slice 重算需求与执行包，并校验 sealed acceptance plan。
+源验收条件或切片变更后，先复核需求与验收绑定，再重新生成 Plan 产物和完成标记。
 
 ---
 
@@ -605,4 +688,22 @@ execute coverage lint 只消费这两个索引，并从 packet 的
 **最后更新**: 2024-11-03  
 **版本**: v2.0（重写版，indexed-v1 架构 + iOS 适配）
 
-Co-Authored-By: 模型 Opus 5.5 <noreply@anthropic.com>
+
+
+
+## 消费已批准的源码优先交接
+
+替换组件须已在 Spec 取得明确选择。按[选型合同](../i2h-spec/references/component-selection.md)
+消费 `component_choices` 摘要及实际方案；Plan 审批不代替选型，不能改用推荐供应商。
+选择改变后重新绑定并按现有流程审批，不能沿用旧冻结输入。
+
+合法的`SOURCE_READY_RUNTIME_PENDING` Spec标记可按[源码优先交接](../i2h-spec/references/source-authoritative-handoff.md)进入Plan。所有项目实际交付单元及已审核状态按当前交接推导；没有原件的状态须使用绑定当前源码合同的`source_only`证明，不能改为preview或省略。普通reader复验同一handoff/pending；宿主、owner、输出、Feature/AC与真实原件错误仍阻断。恢复结果的`conversion_admission`仅用于转换准入，`runtime_acceptance`保留原错误及待验边界。本段不修改默认严格模式或完整Verify要求。
+
+### Source-first application identity binding
+
+Carry the Spec `bundle_identity` reference into the normal UI delivery draft and approval. It binds the original iOS ID, expected target ID, selected application/configuration and source file hashes. Validation rejects missing, changed or wrong-source bindings. Do not replace it with the initial HarmonyOS bundleName or the available signing profile's bundle-name. Explicit developer-confirmed target exceptions remain traceable. Historical approvals without this protocol replay unchanged; activating it or changing identity in an existing project uses the normal incremental approval flow.
+
+
+### 契约驱动页面的批准与派发
+
+对显式 `contract-driven-v1` 源页面，正常 `plan_binding` 冻结全部 `source_expectations` 及摘要。审批仍从当前Spec重算，拒绝删义务或改预期。目标owner和全项目范围保持批准清单；primitive组件不必单独生成struct。沿[契约驱动转换](../i2h-execute/references/contract-driven-conversion.md)提供实际目标定位和产品映射，不把映射声明当运行证据。

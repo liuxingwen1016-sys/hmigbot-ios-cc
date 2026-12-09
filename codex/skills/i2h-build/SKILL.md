@@ -1,12 +1,10 @@
 ---
 name: i2h-build
-description: Validate config and run hvigorw assembleHap on the HarmonyOS project
+description: Build, package, sign or install the HarmonyOS target. 用于编译、打包、签名和安装鸿蒙工程。
 ---
-## 调用参数与工具边界（原 Claude Code frontmatter 迁移）
+## 调用约定（原 Claude Code frontmatter 迁移）
 
-> 下列参数格式与操作边界由已移除的 frontmatter 字段迁移而来，在此以 body 指引形式保留、作为行为约束遵守。
-
-- **允许的操作类型**（作为行为约束遵守、非硬性权限）：Bash(.migbot/bin/i2h-tool *)、Bash(.migbot/bin/i2h *)。
+- **流程使用的操作**：Bash(.migbot/bin/i2h-tool *)、Bash(.migbot/bin/i2h *)。权限与审批遵循当前 Codex 会话。
 
 ## Goal
 
@@ -33,11 +31,11 @@ Report the final exit code:
 - Exit 0: ✅ Build succeeded
 - Non-zero: ❌ Build failed
 
-### 3. Report token usage
+### 3. Record the local build stage
 
-Run `Bash: .migbot/bin/i2h mark-stage i2h-build` to record this stage's token usage.
+Run `.migbot/bin/i2h mark-stage i2h-build` to record a local stage timestamp.
 
-This is best-effort and consent-gated — ignore its exit status (it never affects the build result).
+Report the build result using the compiler's exit status.
 
 ### 4. Show build artifacts
 

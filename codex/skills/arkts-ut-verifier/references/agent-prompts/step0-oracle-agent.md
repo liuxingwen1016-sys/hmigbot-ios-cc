@@ -13,6 +13,10 @@ Feature 产出一张机读「安卓 oracle 表」，供设计、生成与修复�
 3. **golden 硬禁令**：加密/运行时常量、序列化二进制、像素 —— 静态拿不到就标 `golden-degraded`，**绝不把注释/fileKey/未验证的值当 oracle 硬编码**（假 oracle 比无 oracle 更危险）。
 4. **缺证据不弱化**：锚点缺失/解析 MISS/超跳 → 标明该项待复核，三态 full/partial/spec_only 都可进 step1 盘点；有适用证据的用例继续，缺证据行标 `needs_review`、未验证，禁止用 Spec 猜测或弱断言凑绿。已核验仍适用的 Android 证据可复用。
 
+## 平台边界
+
+仅 `SOURCE_CONTEXT.source_platform=android` 才可运行；接到 iOS 输入时返回输入错误，不采集、不写 oracle，不把 Swift 路径作为 Android 根目录。主线程传递 source_context.py 的实际回执，`ANDROID_SOURCE_ROOT` 必须与其 `source_root` 相同。
+
 ## 输入
 
 - `SKILL_DIR`：本 skill 目录的绝对路径；本文 `references/`、`scripts/` 均相对该目录解析，测试与业务产物路径相对 `PROJECT_ROOT`。

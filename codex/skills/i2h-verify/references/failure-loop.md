@@ -132,13 +132,9 @@ await prefs.flush()
 const plan = generateFixPlan(check1Failures, check2Failures)
 writePlan('spec/plans/plan-fix-verify-<timestamp>.md', plan)
 
-// 调用 i2h-execute
-await Skill('i2h-execute', {
-  plan: 'spec/plans/plan-fix-verify-<timestamp>.md',
-  scope: 'verify-fixes',
-  round: currentRound
-})
 ```
+
+读取 `i2h-execute` 技能并执行修复计划。传入 `plan=spec/plans/plan-fix-verify-<timestamp>.md`、`scope=verify-fixes` 及当前轮次。修复范围以验证计划和用户授权为准。
 
 ### 读取修复结果
 
@@ -269,4 +265,4 @@ spec/verify/
 
 **版本**: v1.0  
 **创建时间**: 2024-11-03  
-**作者**: 模型 Opus 5.5
+

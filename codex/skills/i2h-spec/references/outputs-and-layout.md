@@ -129,7 +129,7 @@ spec/
 {
   "page_id": "page_0001",
   "view_name": "HomeView",
-  "file_path": "Cuike/Views/HomeView.swift",
+  "file_path": "DemoApp/Views/HomeView.swift",
   "type": "SwiftUI View",
   "complexity": "medium",
   "line_count": 80,
@@ -165,8 +165,8 @@ spec/
   },
   
   "ios_source_anchors": {
-    "primary_file": "Cuike/Views/HomeView.swift",
-    "related_files": ["Cuike/Models/Bean.swift"],
+    "primary_file": "DemoApp/Views/HomeView.swift",
+    "related_files": ["DemoApp/Models/Bean.swift"],
     "key_symbols": ["HomeView.body", "BeanStore.fetchBeans()"]
   }
 }
@@ -180,6 +180,8 @@ spec/
 `target_input_sha256`、实际 artifact 的 SHA-256 和 `content_sha256`。历史
 工程中出现的 `i2h-spec completed at ...` 只作为兼容诊断，不能作为新运行的
 完成证据。
+
+新标记封存 Gate C 决策账本、UI 清单、功能索引、公共能力规格以及分页和分功能规格。完整模式还封存已校验的源端采集交接和状态证据。Plan 复用已验证的 Spec 标记与当前批准范围。
 
 ## 5. 产物验证
 
@@ -204,6 +206,11 @@ done
 ```
 
 ### 内容完整性检查
+
+冻结 Spec 前运行 `python3 .migbot/bin/scripts/linters/gate_spec_complete.py .`。
+其中 `SPEC.SWIFT_GRAPHEME_MAPPING` 检查同一 Feature 对 Swift `String.count` 的字素语义，
+并定位明确把 `Array.from(string)` 的码点计数或截断写成等价方案的行。
+修正目标示例后重跑原门禁。核对历史工程时可追加 `--report-only` 读取 JSON，避免写入既有台账。
 
 关键字段必须非空：
 
@@ -249,7 +256,7 @@ for field in required_fields:
 | `feature-index.md` | i2h-plan | 生成功能实现计划 |
 | `features/feat_*.md` | i2h-execute | 指导功能实现 |
 | `ui-snapshots/*/meta.json` | i2h-execute | 运行时数据源 |
-| `decision-ledger.md` | i2h-verify | 验证决策合理性 |
+| `decision-ledger.md` | i2h-plan、i2h-execute、i2h-verify | 追溯 Gate C、复用已有决策、校验阶段批准 |
 
 ### 人工阅读
 

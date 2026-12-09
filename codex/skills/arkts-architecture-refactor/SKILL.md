@@ -1,6 +1,6 @@
 ---
 name: arkts-architecture-refactor
-description: 把现有的 HarmonyOS / ArkTS 应用按照《鸿蒙客户端原生开发规范》(develop_rule.docx) 进行结构化重构。规则覆盖六大类——工程拆分(壳/features/components 三段式)、私仓接入(lib_common/lib_network/lib_widget/lib_payment/lib_starburst/lib_umeng/lib_hmiap + .ohpmrc)、代码分层(components/constants/pages/viewmodel/bean/util)、静态资源(webp 3x/svg/colorFilter)、公共样式(color.json 命名规范、UI weight、AppStorageV2 pagePadding)、其他规范(状态管理 v2、Repeat 替代 LazyForEach、BaseViewModel、Navigation+RouterUtils 路由、RequestUtil/ExternalReqUtil + AbortController 网络、PreferenceUtil/@ohos/dataorm 持久化、WindowModel 安全距、GridRow/GridCol 断点、build-profile buildProfileFields)。务必在以下场景触发：(1) 用户提到"把这个鸿蒙项目按规范重构 / 整改 / 迁移到新架构"、"接入私仓 lib_xxx"、"按 develop_rule 改造工程结构"、"拆 business 子模块"、"v1 状态升级到 v2"、"接入 RouterUtils/RequestUtil"、"统一 color.json"、"加 AbortController"、"BaseViewModel"； (2) 用户给出一个鸿蒙 HAP/HSP 工程并请求架构合规性检查或差距报告； (3) 即使用户只说"按规范重构"、"重构这个 HarmonyOS app"、"对齐 AI 工程的架构"，只要上下文明显是 HarmonyOS/ArkTS 项目改造，也应触发。本 skill 采用 audit → plan → execute → verify 四阶段 workflow：Phase 1 audit 扫现状产出差距清单（HARD-GATE）→ Phase 2 plan 拓扑排序生成执行步骤（HARD-GATE）→ Phase 3 execute 按 plan 改代码并写 execution-log → Phase 4 verify 多维验证（编译闭环 + 重跑 audit + 静态合规扫 + 行为风险汇总）产出最终 report。
+description: 按 develop_rule 整改或检查 HarmonyOS/ArkTS 项目架构，覆盖模块拆分、私仓/ohpm、分层、资源样式及 V1→V2。用于合规审查、RouterUtils、RequestUtil、BaseViewModel、AbortController 或公共库接入。按 audit、plan、execute、verify 执行。
 ---
 # arkts-architecture-refactor
 

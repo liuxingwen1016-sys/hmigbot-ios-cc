@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
 import subprocess
 import sys
 import time
@@ -19,11 +20,40 @@ from typing import Any
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 CAPTURE_SCRIPT = SCRIPT_DIR / "ios_runtime_capture.py"
+
+from ios_capture_job import HANDOFF, encode, handoff_lock, write  # noqa: E402
 
 
 def utc_now() -> str:
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+
+def _validate_target_scope(target: dict[str, Any], *, allow_springboard: bool) -> str:
+    """Keep application queries local unless a SpringBoard tap is explicit."""
+    if "hittable" in target and type(target["hittable"]) is not bool:
+        raise ValueError("navigation target hittable must be a boolean")
+    if "frame_pt" in target or "window_size_pt" in target:
+        frame, window = target.get("frame_pt"), target.get("window_size_pt")
+        if (target.get("element") != "button" or target.get("hittable") is not True
+                or target.get("scope", "app") != "app" or "application" in target
+                or any(key in target for key in ("identifier", "label", "label_contains"))
+                or not isinstance(frame, list) or len(frame) != 4
+                or not isinstance(window, list) or len(window) != 2
+                or any(type(n) not in (int, float) or not math.isfinite(n) for n in [*frame, *window])
+                or min(window) <= 0 or min(frame[:2]) < 0 or min(frame[2:]) <= 0
+                or frame[0] + frame[2] > window[0] or frame[1] + frame[3] > window[1]):
+            raise ValueError("frame selector needs one app button, hittable=true, finite XYWH points inside its explicit window, and no text selector")
+    scope = target.get("scope", "app")
+    if scope == "app" and "application" not in target:
+        return scope
+    if (allow_springboard and scope == "springboard"
+            and target.get("application") == "com.apple.springboard"):
+        return scope
+    raise ValueError("navigation target requires app scope or an explicit SpringBoard tap")
 
 
 def load_plan(path: Path) -> dict[str, Any]:
@@ -53,23 +83,49 @@ def load_plan(path: Path) -> dict[str, Any]:
         if navigation is not None:
             if not isinstance(navigation, dict) or not isinstance(navigation.get("steps"), list):
                 raise ValueError(f"states[{index}].navigation.steps must be an array")
+            if "keyboard_visible" in navigation and navigation["keyboard_visible"] is not True:
+                raise ValueError(f"states[{index}].navigation.keyboard_visible must be true when set")
             for step_index, step in enumerate(navigation["steps"]):
                 if not isinstance(step, dict) or step.get("action") not in {"tap", "type_text", "swipe_up", "swipe_down", "wait"}:
                     raise ValueError(f"states[{index}].navigation.steps[{step_index}] has an invalid action")
+                target = step.get("target")
+                scope = (_validate_target_scope(target, allow_springboard=step["action"] == "tap")
+                         if isinstance(target, dict) else "app")
+                if "optional" in step:
+                    if type(step["optional"]) is not bool or step["action"] != "tap" or scope != "springboard":
+                        raise ValueError("optional must be a boolean on an explicit SpringBoard tap")
+                if scope == "springboard" and "reveal_swipes" in step:
+                    raise ValueError("SpringBoard taps do not support reveal_swipes")
                 if step.get("action") in {"tap", "type_text"}:
                     target = step.get("target")
                     if not isinstance(target, dict) or target.get("element") not in {"button", "tab_button", "static_text", "text_field", "search_field", "navigation_bar", "switch", "any"}:
                         raise ValueError(f"states[{index}].navigation.steps[{step_index}] needs a valid target element")
-                    if not any(isinstance(target.get(key), str) and target.get(key) for key in ("identifier", "label", "label_contains")):
+                    if "frame_pt" in target and step["action"] != "tap":
+                        raise ValueError("frame selectors support button taps only")
+                    if "frame_pt" not in target and not any(isinstance(target.get(key), str) and target.get(key) for key in ("identifier", "label", "label_contains")):
                         raise ValueError(f"states[{index}].navigation.steps[{step_index}] needs identifier, label, or label_contains")
             anchors = navigation.get("anchors", [])
             if not isinstance(anchors, list):
                 raise ValueError(f"states[{index}].navigation.anchors must be an array")
+            if "anchor_wait_seconds" in navigation:
+                wait = navigation["anchor_wait_seconds"]
+                if type(wait) not in (int, float) or not 0 < wait <= 8 or not anchors:
+                    raise ValueError(f"states[{index}].navigation.anchor_wait_seconds requires anchors and a number in (0, 8]")
             for anchor_index, anchor in enumerate(anchors):
                 if not isinstance(anchor, dict) or anchor.get("element") not in {"button", "tab_button", "static_text", "text_field", "search_field", "navigation_bar", "switch", "any"}:
                     raise ValueError(f"states[{index}].navigation.anchors[{anchor_index}] has an invalid element")
-                if not any(isinstance(anchor.get(key), str) and anchor.get(key) for key in ("identifier", "label", "label_contains")):
+                if "frame_pt" not in anchor and not any(isinstance(anchor.get(key), str) and anchor.get(key) for key in ("identifier", "label", "label_contains")):
                     raise ValueError(f"states[{index}].navigation.anchors[{anchor_index}] needs identifier, label, or label_contains")
+                _validate_target_scope(anchor, allow_springboard=False)
+                if "value" in anchor and not isinstance(anchor["value"], str):
+                    raise ValueError(f"states[{index}].navigation.anchors[{anchor_index}].value must be a string")
+        if "launch_mode" in state and state["launch_mode"] not in ("ui_testing", "standard"):
+            raise ValueError(f"states[{index}].launch_mode must be ui_testing or standard")
+        if "capture_mode" in state:
+            if state["capture_mode"] != "xctest_app":
+                raise ValueError(f"states[{index}].capture_mode must be xctest_app when set")
+            if not navigation or not navigation.get("anchors"):
+                raise ValueError(f"states[{index}].capture_mode=xctest_app requires navigation anchors")
     return payload
 
 
@@ -148,25 +204,54 @@ def run_state(
         }
 
 
-def write_manifests(project_root: Path, output_root: Path, manifest: dict[str, Any]) -> dict[str, str]:
-    """Write the capture manifest and a project-local downstream handoff."""
-    output_manifest = output_root / "capture-plan-manifest.json"
-    output_manifest.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-    handoff_dir = project_root / "spec/execution/ios-runtime-capture"
-    handoff_manifest = handoff_dir / "capture-plan-manifest.json"
-    handoff_dir.mkdir(parents=True, exist_ok=True)
-    if handoff_manifest.resolve() != output_manifest.resolve():
-        handoff_manifest.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return {"output_manifest": str(output_manifest), "handoff_manifest": str(handoff_manifest)}
+def write_manifests(
+    project_root: Path, output_root: Path, manifest: dict[str, Any], source_root: Path | None = None,
+    *, output_manifest_only: bool = False,
+) -> dict[str, str]:
+    """Publish the capture without writing a handoff into the read-only iOS root."""
+    output_manifest = (output_root / "capture-plan-manifest.json").resolve()
+    project_root = project_root.resolve()
+    canonical = (project_root / HANDOFF).resolve()
+    handoff = canonical
+    if source_root is not None and output_manifest.is_relative_to(source_root):
+        raise ValueError("capture manifest must stay outside the iOS source root")
+    if output_manifest_only or (source_root is not None and handoff.is_relative_to(source_root)):
+        handoff = output_manifest
+    manifest["handoff_manifest"] = str(handoff)
+    if handoff != canonical:
+        write(output_manifest, encode(manifest))
+    else:
+        with handoff_lock(project_root) as target:
+            try:
+                previous = json.loads(target.read_bytes()) if target.is_file() else None
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                previous = None
+            if isinstance(previous, dict):
+                origin = previous.get('capture_origin')
+                prior_output = previous.get('output_root')
+                if ((isinstance(origin, dict) and origin.get('kind') == 'reused_ios_capture')
+                        or (isinstance(prior_output, str) and Path(prior_output).name.startswith('reused-source-'))):
+                    if output_manifest != target:
+                        manifest['handoff_manifest'] = str(output_manifest)
+                        write(output_manifest, encode(manifest))
+                    raise ValueError('a reused iOS capture already owns the canonical handoff')
+            content = encode(manifest)
+            if output_manifest != target:
+                write(output_manifest, content)
+            write(target, content)
+    return {"output_manifest": str(output_manifest), "handoff_manifest": str(handoff)}
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", required=True, help="JSON capture plan")
     parser.add_argument("--output-root", required=True)
+    parser.add_argument("--validate-only", action="store_true",
+                        help="check plan and batch inputs without writing output or contacting a simulator")
+    parser.add_argument("--output-manifest-only", action="store_true",
+                        help="keep the manifest with the captured evidence without updating the project handoff")
     parser.add_argument("--project-root", required=True)
-    parser.add_argument("--project", required=True)
+    parser.add_argument("--project", required=True, help="explicit .xcodeproj or .xcworkspace path, relative to project root or absolute; no sibling inference")
     parser.add_argument("--scheme", required=True)
     parser.add_argument("--configuration", default="Debug")
     parser.add_argument("--device-id")
@@ -175,12 +260,51 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--app-path")
     parser.add_argument("--bundle-id")
     parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--xctest-batch-size", type=int, help="states per shared XCUITest invocation")
+    parser.add_argument("--xctest-target", help="XCUITest target for shared capture")
+    parser.add_argument("--xctest-test-source", help="existing Swift test file relative to the source root")
+    parser.add_argument("--source-root")
+    parser.add_argument("--expected-source-sha256", help="frozen iOS source fingerprint from a capture job")
+    parser.add_argument("--configuration-id", default="Debug")
+    parser.add_argument("--scenario-id", default="default")
     args = parser.parse_args(argv)
+    if args.xctest_batch_size is not None and args.xctest_batch_size < 1:
+        parser.error("--xctest-batch-size must be positive")
+    if args.xctest_batch_size is not None and not (args.xctest_target and args.xctest_test_source):
+        parser.error("--xctest-batch-size requires --xctest-target and --xctest-test-source")
+    if args.expected_source_sha256 and not args.xctest_batch_size:
+        parser.error("--expected-source-sha256 requires --xctest-batch-size")
 
     try:
+        started = time.monotonic()
+        started_at = utc_now()
         plan_path = Path(args.plan).expanduser().resolve()
         plan = load_plan(plan_path)
+        if args.xctest_batch_size is None and any(state.get("capture_mode") for state in plan["states"]):
+            raise ValueError("capture_mode=xctest_app requires --xctest-batch-size")
+        if args.xctest_batch_size is None and any("launch_mode" in state for state in plan["states"]):
+            raise ValueError("launch_mode requires --xctest-batch-size")
         output_root = Path(args.output_root).expanduser().resolve()
+        source_root = Path(args.source_root).expanduser().resolve() if args.source_root else None
+        if source_root is not None and any(
+            path.is_relative_to(source_root)
+            for path in (output_root, Path(args.derived_data).expanduser().resolve())
+        ):
+            raise ValueError("capture output and DerivedData must stay outside the iOS source root")
+        if args.xctest_batch_size is not None:
+            from ios_runtime_capture_batch import run_batches, validate_batch
+
+            validated = validate_batch(args, plan["states"], output_root)
+            if args.validate_only and args.expected_source_sha256:
+                from ios_evidence_protocol import source_identity
+
+                if source_identity(validated[0]) != args.expected_source_sha256:
+                    raise ValueError("iOS source differs from the frozen capture fingerprint")
+        if args.validate_only:
+            print(json.dumps({"status": "validated", "state_count": len(plan["states"]),
+                              "mode": "xctest_batch" if args.xctest_batch_size else "single",
+                              "plan_path": str(plan_path)}, ensure_ascii=False))
+            return 0
         output_root.mkdir(parents=True, exist_ok=True)
         base_args = [
             "--project-root", args.project_root,
@@ -194,23 +318,25 @@ def main(argv: list[str] | None = None) -> int:
             if value:
                 base_args.extend([f"--{name}", value])
 
-        results: list[dict[str, Any]] = []
-        for index, state in enumerate(plan["states"]):
-            results.append(
-                run_state(
-                    base_args=base_args,
-                    state=state,
-                    output_root=output_root,
-                    skip_build=index > 0,
-                    timeout=args.timeout,
-                )
-            )
+        if args.xctest_batch_size is not None:
+            results = run_batches(args, plan["states"], output_root, validated)
+        else:
+            for name in ("source-root", "configuration-id", "scenario-id"):
+                value = getattr(args, name.replace("-", "_"))
+                if value:
+                    base_args.extend([f"--{name}", value])
+            results = [
+                run_state(base_args=base_args, state=state, output_root=output_root,
+                          skip_build=index > 0, timeout=args.timeout)
+                for index, state in enumerate(plan["states"])
+            ]
 
         blocked = [item for item in results if item["status"] != "captured"]
         manifest = {
             "schema_version": 1,
             "status": "captured" if not blocked else "partial",
-            "started_at": utc_now(),
+            "started_at": started_at,
+            "elapsed_seconds": round(time.monotonic() - started, 3),
             "plan_path": str(plan_path),
             "output_root": str(output_root),
             "state_count": len(results),
@@ -218,15 +344,13 @@ def main(argv: list[str] | None = None) -> int:
             "blocked_count": len(blocked),
             "states": results,
         }
-        manifest_paths = write_manifests(Path(args.project_root).expanduser().resolve(), output_root, manifest)
-        manifest["handoff_manifest"] = manifest_paths["handoff_manifest"]
-        # Keep both copies self-describing.  The handoff path is consumed by
-        # stage1_visual_scope when the capture output lives outside the project.
-        for path in {Path(manifest_paths["output_manifest"]), Path(manifest_paths["handoff_manifest"])}:
-            path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        if args.xctest_batch_size is not None:
+            manifest["xctest_session_count"] = (len(results) + args.xctest_batch_size - 1) // args.xctest_batch_size
+        write_manifests(Path(args.project_root).expanduser().resolve(), output_root, manifest, source_root,
+                        output_manifest_only=args.output_manifest_only)
         print(json.dumps(manifest, ensure_ascii=False, indent=2))
         return 0 if not blocked else 2
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 

@@ -39,9 +39,9 @@ step2-1（任务分解）→ step2-2（任务排序）→ step2-3（产出 tasks
 
 ## 全局约束
 
-### 1. TodoWrite 管理
+### 1. 现有变更进度
 
-**注意**：TodoWrite 由编排层 migbot-increment-workflow 统一管理，本 skill 不使用 TodoWrite 工具。
+**注意**：开始前读取本次变更的 todo.md，核对当前阶段与已有产物。
 
 ### 2. todo.md 文件同步
 

@@ -9,8 +9,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Any
+
+from lib.ios_ui_relationships import XCUI_NODE
 
 
 def _sha256(path: Path) -> str:
@@ -31,37 +34,76 @@ def _walk(value: Any):
             yield from _walk(child)
 
 
+def _frame_width(frame: Any) -> float | None:
+    if isinstance(frame, dict):
+        values = (frame.get("x", 0), frame.get("y", 0), frame.get("width"), frame.get("height"))
+    elif isinstance(frame, (list, tuple)) and len(frame) >= 4:
+        values = tuple(frame[:4])
+    else:
+        return None
+    if any(isinstance(value, bool) for value in values):
+        return None
+    try:
+        x, y, width, height = map(float, values)
+    except (TypeError, ValueError):
+        return None
+    if all(math.isfinite(value) for value in (x, y, width, height)) and width > 0 and height > 0:
+        return width
+    return None
+
+
 def _frame_widths(payload: Any) -> list[float]:
-    widths: list[float] = []
-    for node in _walk(payload):
-        frame = node.get("frame")
-        if isinstance(frame, dict):
-            width_value = frame.get("width")
-            height_value = frame.get("height")
-        elif isinstance(frame, (list, tuple)) and len(frame) >= 4:
-            width_value = frame[2]
-            height_value = frame[3]
-        else:
-            continue
-        try:
-            width = float(width_value)
-            height = float(height_value)
-        except (TypeError, ValueError):
-            continue
-        if width > 0 and height > 0:
-            widths.append(width)
-    return widths
+    return [width for node in _walk(payload) if (width := _frame_width(node.get("frame"))) is not None]
+
+
+def source_width(payload: Any) -> tuple[float, str]:
+    if not isinstance(payload, dict):
+        raise ValueError("expected an accessibility JSON object")
+    if "debug_description" in payload:
+        description = payload["debug_description"]
+        if not isinstance(description, str):
+            raise ValueError("expected an XCUI debug description string")
+        windows: list[tuple[float, ...]] = []
+        in_subtree = False
+        for line in description.splitlines():
+            if line.strip() == "Element subtree:":
+                in_subtree = True
+            if in_subtree and line.strip() in {"Path to element:", "Query chain:"}:
+                break
+            node = XCUI_NODE.match(line) if in_subtree else None
+            if in_subtree and line.lstrip().startswith("Window (Main)") and node is None:
+                raise ValueError("XCUI main window has an invalid node or frame")
+            if node is not None and node["role"] == "Window (Main)":
+                windows.append(tuple(float(node[index]) for index in range(3, 7)))
+        if len(windows) != 1:
+            raise ValueError("expected exactly one XCUI main window in Element subtree")
+        frame = windows[0]
+        if not all(math.isfinite(value) for value in frame) or frame[2] <= 0 or frame[3] <= 0:
+            raise ValueError("XCUI main window must have a finite positive frame")
+        return frame[2], "xcui_main_window"
+    if "viewport" in payload:
+        width = _frame_width(payload["viewport"])
+        if width is None:
+            raise ValueError("explicit accessibility viewport must have a finite positive frame")
+        return width, "explicit_viewport"
+    # Retain the established inference for legacy structured frame-only dumps.
+    # New XCUI evidence never falls back to an oversized descendant or another tree.
+    widths = _frame_widths(payload)
+    if not widths:
+        raise ValueError("no positive accessibility frames found")
+    return max(widths), "legacy_structured_frame_maximum"
 
 
 def derive(source_width_pt: float, target_width_vp: float, source_path: Path | None = None) -> dict[str, Any]:
-    if source_width_pt <= 0 or target_width_vp <= 0:
-        raise ValueError("source and target widths must be positive")
+    if any(isinstance(value, bool) or not math.isfinite(value) or value <= 0
+           for value in (source_width_pt, target_width_vp)):
+        raise ValueError("source and target widths must be finite and positive")
     scale = target_width_vp / source_width_pt
     if not 0.5 <= scale <= 2.0:
         raise ValueError("derived layout scale is outside the supported range 0.5..2.0")
     result: dict[str, Any] = {
         "schema_version": 1,
-        "tool_version": "i2h-layout-scale/1.0",
+        "tool_version": "i2h-layout-scale/1.1",
         "status": "PASS",
         "scope": "ios_fixed_geometry_only",
         "source_reference_width_pt": source_width_pt,
@@ -91,19 +133,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
 
-    source_path: Path | None = None
-    if args.ios_accessibility_json:
-        source_path = Path(args.ios_accessibility_json).expanduser().resolve()
-        payload = json.loads(source_path.read_text(encoding="utf-8"))
-        widths = _frame_widths(payload)
-        if not widths:
-            raise SystemExit("ERROR: no positive accessibility frames found")
-        source_width = max(widths)
-    else:
-        source_width = args.source_reference_width_pt
-
     try:
-        result = derive(source_width, args.target_logical_width_vp, source_path)
+        source_path: Path | None = None
+        width_basis = "explicit_source_reference_width"
+        if args.ios_accessibility_json:
+            source_path = Path(args.ios_accessibility_json).expanduser().resolve()
+            payload = json.loads(source_path.read_text(encoding="utf-8"))
+            width, width_basis = source_width(payload)
+        else:
+            width = args.source_reference_width_pt
+        result = derive(width, args.target_logical_width_vp, source_path)
+        result["source_width_basis"] = width_basis
     except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise SystemExit(f"ERROR: {exc}") from exc
     output = Path(args.out).expanduser()

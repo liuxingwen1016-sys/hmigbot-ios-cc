@@ -19,6 +19,7 @@ import re
 from pathlib import Path
 from typing import List, Dict, Optional, Set
 from dataclasses import dataclass, field
+from plan_wiring_coverage import duplicate_embed_edits, read_slice_wiring
 
 
 @dataclass
@@ -414,19 +415,15 @@ class FeaturePlanLinter:
                 )
 
         # 6. 检查 cross_slice_edits 与 wires 的双登问题
-        if 'cross_slice_edits:' in content and 'wires:' in content:
-            # 提取 wires 中的 embed slot
-            embed_slots = re.findall(r'slot:\s*(\w+)', content)
-
-            # 提取 cross_slice_edits 中的 handler
-            cross_handlers = re.findall(r'handler:\s*(\w+)', content)
-
-            # 检查是否有重复
-            overlap = set(embed_slots) & set(cross_handlers)
-            if overlap:
+        if 'cross_slice_edits:' in content:
+            for parsed in read_slice_wiring(content):
+                overlap = duplicate_embed_edits(parsed.parent_placeholder_replacement, parsed.cross_slice_edits)
+                if not overlap:
+                    continue
+                locations = ', '.join(f'{edit.file}#{edit.slot or edit.handler}' for edit in overlap)
                 self._add_error(
                     'duplication',
-                    f"wires embed 和 cross_slice_edits 双登: {', '.join(overlap)}",
+                    f"wires embed 和 cross_slice_edits 双登: {locations}",
                     file=file_name,
                     suggestion="槽位填充只登 wires embed 条，不在 cross_slice_edits 重复"
                 )

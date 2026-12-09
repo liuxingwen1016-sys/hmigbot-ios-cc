@@ -1,6 +1,6 @@
 ---
 name: visual-verify-speed
-description: 安卓→鸿蒙 UI 迁移的快速视觉验证与修复闭环。安卓真值直接用 android_fast_traverse 的产物（android_traverse_screenshots），鸿蒙侧由执行器按安卓遍历树逐边找对应控件、点击、确认落点、采集，并按安卓单元编号当场配对；结构 oracle 与度量表自动预筛，只有疑似有差异的对子交给并行的判图子代理；产物写在 spec/visual-verify/，问题单写在 spec/fix/round-N/{ui,feat}（标准问题单格式，带 _index/_summary/_delta 和 spec/fix/_state.yaml），修复按文件冲突分组并行，统一编译装机后只复验改过的单元。用于"快速版视觉验证""用 android_fast_traverse 产物验鸿蒙""鸿蒙和安卓截图对比并修复""visual-verify-speed"。
+description: 快速核对 Android→HarmonyOS 视觉迁移。基于 android_fast_traverse 原件执行鸿蒙导航、同态对照和截图配对，预筛差异、生成问题单并复检修复项。
 ---
 # visual-verify-speed
 

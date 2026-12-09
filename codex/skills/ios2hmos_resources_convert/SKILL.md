@@ -14,12 +14,7 @@ metadata:
 
 ## Spec-only static facts
 
-When called by i2h-spec with ui_facts_policy=static-v1, this skill's `extract_static_resource_facts.py` runs in a restricted mode:
-- No write operations (spec is read-only)
-- Output goes to `spec/baseline/resource-inventory.json` only
-- No actual conversion, only cataloging
-
-The script scans Assets.xcassets, Localizable.strings files, and Info.plist to produce a structured inventory of all resources declared in the iOS project.
+Use the resource evidence from `i2h-spec` when it matches the current iOS source digest. The Phase A command below writes the inventory and indexes and leaves both applications' resources untouched.
 
 ## Prerequisites
 
@@ -38,87 +33,17 @@ If the path doesn't exist or is empty:
 
 ### Step 2: Scan iOS Resources
 
-Scan the iOS project's Assets.xcassets and localization files:
+When called from Execute, use the Spec inventory and resource index accepted by the Execute handoff check. If those inputs need to change, return to Spec and refresh the Plan approval before conversion.
+
+For a standalone resource conversion that needs a fresh inventory, run the packaged `i2h-spec` scanner from the installed HarmonyOS project.
 
 ```bash
-python3 scripts/scan_ios_resources.py \
-  --ios-root /path/to/ios-project \
-  --output /path/to/.codex/resource-inventory.json
+python3 .agents/skills/i2h-spec/scripts/ui_evidence.py /path/to/ios-project \
+  --output spec/.i2h/resources-inventory.json \
+  --res-index spec/baseline/res-index
 ```
 
-The scanner catalogs:
-
-1. **Images** (Assets.xcassets/\*/imageset/)
-   - Image names
-   - Resolutions (@1x, @2x, @3x)
-   - Vector formats (PDF with "Preserve Vector Data")
-   - Dark mode variants
-   
-2. **Colors** (Assets.xcassets/\*/colorset/)
-   - Color names
-   - Light/dark mode colors
-   - RGB/RGBA values or system color references
-
-3. **Strings** (Localizable.strings, InfoPlist.strings)
-   - Localization keys
-   - Translations per language (en, zh-Hans, etc.)
-   - Format specifiers (%@, %d, etc.)
-
-4. **App Icons** (AppIcon.appiconset)
-   - All required sizes
-   - Formats and resolutions
-
-5. **Launch Screen** (LaunchScreen.storyboard or Assets.xcassets)
-   - Launch image resources
-
-6. **Fonts** (Custom fonts in project)
-   - Font file names
-   - Font family names from Info.plist
-
-The inventory JSON format:
-
-```json
-{
-  "images": [
-    {
-      "name": "icon_home",
-      "variants": [
-        {"scale": "1x", "filename": "icon_home.png"},
-        {"scale": "2x", "filename": "icon_home@2x.png"},
-        {"scale": "3x", "filename": "icon_home@3x.png"}
-      ],
-      "preserve_vector": false,
-      "dark_mode": false
-    }
-  ],
-  "colors": [
-    {
-      "name": "brandPrimary",
-      "light": "#007AFF",
-      "dark": "#0A84FF"
-    }
-  ],
-  "strings": {
-    "en": {
-      "welcome_message": "Welcome",
-      "login_button": "Sign In"
-    },
-    "zh-Hans": {
-      "welcome_message": "欢迎",
-      "login_button": "登录"
-    }
-  },
-  "app_icons": {
-    "sizes": ["20x20", "29x29", "40x40", "60x60", "76x76", "83.5x83.5", "1024x1024"]
-  },
-  "custom_fonts": [
-    {
-      "filename": "CustomFont-Regular.ttf",
-      "family": "CustomFont"
-    }
-  ]
-}
-```
+Read `resources.catalogs` for image, color, and app-icon variants. Read `resources.localization_entries` for source-table, locale, and variant information. `resources.localizations` provides scalar values. Use `resources.standalone_assets` and `resources.code_references` for bundled files and Swift usage. `res-index/values.json` carries localization entries and source paths, font metadata, and registrations. `res-index/usage.json` identifies ambiguous localization sources. Use `res-index/design-tokens.json` for source theme expressions and their locations. Check the corresponding `Info.plist`, storyboards, or asset files when the source uses launch resources or custom font registrations.
 
 ### Step 3: Convert Images
 

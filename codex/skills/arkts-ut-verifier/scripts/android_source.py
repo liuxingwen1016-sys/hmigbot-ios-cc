@@ -1,29 +1,42 @@
-# AUTO-GENERATED launcher — the real implementation is compiled in ./bin/<platform>/.
+"""Launch the bundled Android source helper when invoked as a script."""
+
 import os
+from pathlib import Path
 import platform
 import subprocess
 import sys
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_OS = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}.get(platform.system())
-_ARCH = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
-if _OS is None:
-    sys.stderr.write("unsupported platform: %s\n" % platform.system())
-    sys.exit(2)
-_DIST = os.path.join(_HERE, "bin", "%s-%s" % (_OS, _ARCH), "_entry.dist")
-# Nuitka names the standalone binary <name>.exe on Windows, <name>.bin elsewhere.
-_EXE = os.path.join(_DIST, "_entry" + (".exe" if _OS == "windows" else ".bin"))
-if not os.path.exists(_EXE):
-    sys.stderr.write("no bundled binary for %s-%s at %s\n" % (_OS, _ARCH, _EXE))
-    sys.exit(2)
-if _OS == "macos":  # idempotent; failure must not block execution
-    try:
-        subprocess.run(["xattr", "-dr", "com.apple.quarantine", _DIST],
-                       check=False, capture_output=True)
-    except OSError:
-        pass
-os.environ.setdefault("ARKTS_SKILL_DIR", _HERE)  # let bundled lib modules locate the real scripts/ dir
-_argv = [_EXE, "android_source", *sys.argv[1:]]
-if _OS == "windows":
-    sys.exit(subprocess.run(_argv).returncode)
-os.execv(_EXE, _argv)
+
+def bundled_binary() -> Path | None:
+    system = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}.get(platform.system())
+    if system is None:
+        return None
+    architecture = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+    name = "_entry.exe" if system == "windows" else "_entry.bin"
+    return Path(os.path.abspath(__file__)).parent / "bin" / f"{system}-{architecture}" / "_entry.dist" / name
+
+
+def main() -> int:
+    binary = bundled_binary()
+    if binary is None:
+        print(f"unsupported platform: {platform.system()}", file=sys.stderr)
+        return 2
+    target = binary.parent.parent.name
+    if not binary.is_file():
+        print(f"no bundled binary for {target} at {binary}", file=sys.stderr)
+        return 2
+    if target.startswith("macos-"):
+        try:
+            subprocess.run(["xattr", "-dr", "com.apple.quarantine", binary.parent],
+                           check=False, capture_output=True)
+        except OSError:
+            pass
+    os.environ.setdefault("ARKTS_SKILL_DIR", str(Path(os.path.abspath(__file__)).parent))
+    command = [str(binary), "android_source", *sys.argv[1:]]
+    if target.startswith("windows-"):
+        return subprocess.run(command).returncode
+    os.execv(binary, command)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

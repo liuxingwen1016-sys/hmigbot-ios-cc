@@ -4,7 +4,7 @@
 
 
 > 本文件是 i2h-execute SKILL.md §1.1 + §2 启动必读 的**完整执行规范**。SKILL.md 仅保留摘要 + 指针；执行到该步时 **MUST Read 本文件全文**。
-> 三道闸协同：闸 1（本 HARD-GATE）+ 闸 2（`spec/decision-ledger.md`）+ 闸 3（项目指令文件决策段，由 i2h-spec Step C4.8b 同步）。
+> 执行依据来自通过机械预检的 Spec 与 Plan、`spec/decision-ledger.md` 中适用的决策及已有项目指令。
 > 宿主别名 **`PROJECT_INSTRUCTIONS_FILE`**：Codex → 项目根 `AGENTS.md`；Codex → 项目根 `AGENTS.md`。下文统一用此别名；正确性不依赖宿主对该文件的自动注入，必须显式 Read。
 
 ## 启动必读
@@ -12,17 +12,13 @@
 > 把 ledger 与项目指令文件强制拉进当前 skill 执行 context，
 
 1. **`Read PROJECT_INSTRUCTIONS_FILE`**（按上述宿主别名解析，若存在）
-   - 拉入闸 3 内容：决策段（C0–C17 类目 + "查表 / 未命中按默认裁定、不追问" 规则 + 门禁处置指针）+ 通用行为准则
-   - 验证含 marker `<!-- i2h-decision-snippet:start -->` / `<!-- i2h-decision-snippet:end -->`
-   - 文件缺失 / marker 缺失 → WARN 写入 `spec/migration-report.md`「启动检查」段（提示 i2h-spec Step C4.8b 未跑或被删），**不阻断**
+   - 读取项目准则与已有决策指针。阶段准入以现行机械预检及获批范围为准。
 
-2. **`Read spec/decision-ledger.md` 顶部「决策索引」段 + D0**（若存在；**按需读，不整份吞**）
-   - 默认只读：文件头 → `## D 编号决策` 之前（含「决策索引」速查表 + 状态 + D0 产出定位，约 30–50 行）。索引表已含每条 D-编号的**一行结论 + 类目**，足以建立全局决策感知。
+2. **`Read spec/decision-ledger.md` 中的阶段审批记录和相关技术决策**（有决策索引时优先读索引）
+   - 先以 Plan 技能的 `scripts/pipeline_resume.py --project-root . --summary` 复核 `stages` 中 `i2h-spec` 和 `i2h-plan` 均 `complete`。沿用本轮参数，完整验收传 `--full-acceptance`。以有效标记与已批准交付清单判定阶段准入。
    - **正文按需 grep**：执行某 Slice/页触及某类目时，再 `grep -A 12 "### D-0NN" spec/decision-ledger.md` 取该条完整正文（背景/候选/依据/影响）。**禁止无差别 Read 整份 234 行 ledger** —— 实测旧流程 26 个 agent 整份吞全文 × cache_read 是控制面膨胀主因之一；索引 + 按需 grep 降 ~80% 注入量、零决策内容丢失。
-   - 若 ledger **无「决策索引」段**（旧产物 / i2h-spec 未重跑 C4.8）→ 回退整份 Read（兼容），并 WARN 提示重跑 i2h-spec 生成索引。
-   - 验证 status 字段：必须为 `approved`（spec Gate C 与 plan Gate 均已审批）—— status 在文件头部，按需读已覆盖。
-   - 文件缺失 → **阻断**：写 migration-report 说明 grill #1/#2 未跑；无人值守时自动回到 i2h-spec Step C4.8 / i2h-plan §7.2 补跑 grill（按 default-policy 裁定）后再开工
-   - status ≠ `approved` → **阻断**：用户要求逐个确认时提示用户先完成审批；默认无人值守按 [i2h-spec references/gate-handling.md](../../i2h-spec/references/gate-handling.md) §5 自动确认（审批人记 `default-policy`），status 置 `approved` 后开工
+   - 账本没有索引时按本轮任务的功能、类目、决策号定位相关小节。
+   - 账本缺失或阶段机械校验未通过时记录原因，回到对应阶段恢复有效的批准和决策证据。只使用已经发生的审批。
 
 启动必读完成后，再自动读取 `spec/baseline/plans/` 下已审批的双计划文件（见 SKILL.md §2 表）。
 
@@ -30,7 +26,7 @@
 
 execute 阶段的歧义应在 i2h-spec / i2h-plan 的 grill 嵌入点已经清零。本阶段只负责**按决策推进**，不再交互式追问。
 
-唯一事实源：**`spec/decision-ledger.md`**（D0 决策树根 + D-编号决策 + 运行期验证项 + 技术必做项 + Plan 待修订项 + spec 卫生检查结论）。
+范围以获批的 iOS 规格和 Plan 为准，前置决策从 **`spec/decision-ledger.md`** 读取。
 
 凡 execute 期遇到以下任一情形，**必先 grep `spec/decision-ledger.md` 对应类目**：
 - 范围取舍 / 技术替代 / UX 行为差异 / 工程配置 / 数据策略 类判断
@@ -40,8 +36,7 @@ execute 阶段的歧义应在 i2h-spec / i2h-plan 的 grill 嵌入点已经清�
 
 执行规则：
 - ledger 命中 → 按之执行，**严禁询问用户**
-- ledger 未命中 → 按 `i2h-spec/references/default-policy.md` 或决策卡「← 推荐」项裁定，**追加 D 编号**（`approval_source: default-policy`，依据写 iOS 源码证据）后继续，**严禁交互式追问**；同时把缺口写入 `spec/migration-report.md` 的「决策缺口」段（schema 见下，「阻断范围」列改写为「裁定 D 编号」），供事后复核与下一轮 grill 回看。用户要求逐个确认时才阻断当前 Stage / Slice / Batch 等下一轮 grill
-  （实测 1014：每页一个决策缺口、逐页停批等人，execute 估算拖到 4–9 周）
+- ledger 未命中 → 范围内且已有充分依据的选择可按 [Spec 门禁处理](../../i2h-spec/references/gate-handling.md#7-无人值守自动确认) 的默认规则裁定，记录 D 编号、原始依据及 `approval_source: default-policy`，并在迁移报告记录缺口。涉及批准范围变更、权限或未解决的硬门禁时按原阶段规则回到对应审批。
 - ledger 与其他文档冲突 → **ledger 优先**
 - Plan 待修订项段落 → 直接按本表覆盖 plan 原文，不再核对 plan 当前措辞
 

@@ -19,7 +19,7 @@ class Task:
     estimated_minutes: int
     dependencies: list[str] = field(default_factory=list)
     priority: int = 0
-    host: str = "claude"
+    host: str = "codex"
     timeout_minutes: int | None = None
 
     def __lt__(self, other):
@@ -33,7 +33,7 @@ class TaskScheduler:
         self.max_workers = max_workers
         # The defaults mirror the original host-specific ceilings.  A caller
         # may override them for a local Codex installation or CI.
-        self.host_limits = dict(host_limits or {"claude": 20, "codex": 8, "deveco": 10})
+        self.host_limits = dict(host_limits or {"codex": 8, "deveco": 10})
         self.tasks: dict[str, Task] = {}
         self.completed: set[str] = set()
         self.running: set[str] = set()

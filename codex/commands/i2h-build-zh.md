@@ -2,11 +2,9 @@
 name: i2h-build-zh
 description: 验证配置并运行 hvigorw assembleHap 编译鸿蒙项目
 ---
-## 调用参数与工具边界（原 Claude Code frontmatter 迁移）
+## 调用约定（原 Claude Code frontmatter 迁移）
 
-> 下列参数格式与操作边界由已移除的 frontmatter 字段迁移而来，在此以 body 指引形式保留、作为行为约束遵守。
-
-- **允许的操作类型**（作为行为约束遵守、非硬性权限）：Bash(.migbot/bin/i2h-tool *)、Bash(.migbot/bin/i2h *)。
+- **流程使用的操作**：Bash(.migbot/bin/i2h-tool *)、Bash(.migbot/bin/i2h *)。权限与审批遵循当前 Codex 会话。
 
 ## 目标
 
@@ -33,11 +31,11 @@ description: 验证配置并运行 hvigorw assembleHap 编译鸿蒙项目
 - 退出 0: ✅ 构建成功
 - 非零: ❌ 构建失败
 
-### 3. 报告 token 用量
+### 3. 记录本地构建阶段
 
-运行 `Bash: .migbot/bin/i2h mark-stage i2h-build` 记录此阶段的 token 用量。
+运行 `.migbot/bin/i2h mark-stage i2h-build` 写入本地阶段时间戳。
 
-这是尽力而为且需要用户同意的 — 忽略其退出状态（永远不影响构建结果）。
+构建结果以编译器退出状态为准。
 
 ### 4. 显示构建产物
 

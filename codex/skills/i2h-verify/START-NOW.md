@@ -56,7 +56,7 @@ bash scripts/e2e_verify.sh \
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 📊 CHECK-1: 静态分析
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-[12:34:56] 执行 15 项静态检查...
+[12:34:56] 执行 16 项静态检查...
 ✅ CHECK-1: PASS
    ERROR: 0, WARN: 3
 
@@ -67,7 +67,7 @@ bash scripts/e2e_verify.sh \
    Bundle ID: com.mycompany.myapp
    Display Name: MyApp
    Version: 1.0.0
-✅ CHECK-2: PASS (配置已更新)
+✅ CHECK-2: PASS（来源及基础配置；未验证签名包和设备身份）
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 🎊 验证完成
@@ -109,9 +109,9 @@ python3 scripts/ios_config_parser.py \
 
 ```bash
 # 前提：设备已连接
-bash scripts/run_check3.sh \
+python3 scripts/check3_runner.py \
     --ios-root /path/to/ios \
-    --harmonyos-root /path/to/harmonyos
+    --project-root /path/to/harmonyos
 ```
 
 ---
@@ -142,7 +142,7 @@ open spec/verify/screenshots/harmonyos/
 ```bash
 cd migbot/skills/i2h-verify
 
-python3 scripts/ios_static_analyzer.py \
+python3 scripts/ios_static_analyzer.py --json \
     /path/to/harmonyos/project \
     -o /tmp/result.json
 
@@ -292,3 +292,14 @@ bash scripts/e2e_verify.sh \
 **状态**: ✅ 生产就绪
 
 🚀 **祝验证顺利！**
+
+
+### 原始测量入口与正式视觉的边界
+
+`check3_runner.py` 仅作本轮原始截图测量。使用 `--project-root`、`--ios-root`、`--output-dir`，可显式传入 `--hos-device`、`--ios-device`、`--ios-device-type simulator|physical`；显式目标需在线，禁止首个设备/HAP推断。调用者按既有项目保护流程准备前台，采集器不安装、启动、导航或重置应用。文件名不是页面到达证明。
+
+每轮独立 check3-run-* 保留原件、退出码和日志；根 `check3-status.json` 机器可读区分 MEASURED/SKIP/DEFERRED/ERROR。任何旧报告、非零子退出、超时或不完整比较不能通过。进程组超时终止，默认300秒，可选1..1800秒。HDC宿主服务可能按SDK机制自启，标记 `host_hdc_service_may_autostart=true`；不允许安装/启动应用或业务状态写入，不停止共享服务。
+
+测量完成时返回 `MEASURED`、`formal_visual_verified=false` 和 `recorded_state_arrival=false`。正式 CHECK-3 从当前批准范围逐态核对原图、原树、前台到达与同一签名包及设备。pHash 和 SSIM 用于诊断。
+
+旧端到端脚本以 SKIP_CHECK3 控制：缺省/0启用，1明确跳过，空串/其它值ERROR。I2H_HOS_DEVICE、I2H_IOS_DEVICE、I2H_IOS_DEVICE_TYPE用于显式选择。CHECK-1/2非PASS或CHECK-3 ERROR时整轮非零；MEASURED/SKIP/DEFERRED的0只声明基础配置范围，不代表完整Verify。

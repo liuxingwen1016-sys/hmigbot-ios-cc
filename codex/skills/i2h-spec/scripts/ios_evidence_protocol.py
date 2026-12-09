@@ -20,13 +20,17 @@ PAIR_SCHEMA = "hmigbot-ui-pair/1"
 PLATFORMS = {"ios", "harmonyos"}
 EXCEPTION_CATEGORIES = {"design_difference", "config_difference", "dynamic_content"}
 SEVERITY_WEIGHTS = {"high": 0.05, "medium": 0.02, "low": 0.01}
+FUNCTIONAL_DIFFERENCES = {
+    "control_missing", "content_mismatch", "state_mismatch", "control_type_mismatch",
+    "route_mismatch", "interaction_failure", "application_error_dialog", "functional_difference",
+}
 EXCLUDED_PARTS = {".git", ".build", "DerivedData", "build", "dist", "node_modules"}
 
 
-def _json(path: Path) -> dict[str, Any]:
+def _json(raw: bytes, path: Path) -> dict[str, Any]:
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        value = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"invalid evidence JSON: {path}: {exc}") from exc
     if not isinstance(value, dict):
         raise ValueError(f"evidence must be a JSON object: {path}")
@@ -96,7 +100,8 @@ def validate_manifest(path: Path | str, current: dict[str, Any] | None = None) -
     """Validate a capture manifest and optionally bind it to current inputs."""
     path = Path(path).expanduser().resolve()
     try:
-        manifest = _json(path)
+        raw = path.read_bytes()
+        manifest = _json(raw, path)
         if manifest.get("schema") != CAPTURE_SCHEMA:
             raise ValueError("unsupported capture schema")
         identity = _identity(manifest.get("identity"))
@@ -118,6 +123,10 @@ def validate_manifest(path: Path | str, current: dict[str, Any] | None = None) -
             actual = sha256_file(artifact)
             if actual != item.get("sha256"):
                 issues.append({"rule": "artifact_hash_mismatch", "artifact": name, "expected": item.get("sha256"), "actual": actual})
+            identity_hash = identity.get(f"{name}_sha256")
+            if identity_hash is not None and actual != identity_hash:
+                issues.append({"rule": "identity_artifact_hash_mismatch", "artifact": name,
+                               "expected": identity_hash, "actual": actual})
         if current is not None:
             for key, expected in current.items():
                 if expected is None:
@@ -125,33 +134,35 @@ def validate_manifest(path: Path | str, current: dict[str, Any] | None = None) -
                 if identity.get(key) != expected:
                     issues.append({"rule": "identity_mismatch", "field": key, "expected": expected, "actual": identity.get(key)})
         status = "current" if not issues else "stale"
-        return {"status": status, "manifest": manifest, "issues": issues, "manifest_path": str(path)}
-    except ValueError as exc:
+        return {"status": status, "manifest": manifest, "issues": issues, "manifest_path": str(path),
+                "manifest_sha256": sha256_bytes(raw)}
+    except (OSError, ValueError) as exc:
         return {"status": "invalid", "manifest_path": str(path), "issues": [{"rule": "invalid_manifest", "detail": str(exc)}]}
 
 
-def _exception_valid(exception: dict[str, Any], difference: dict[str, Any]) -> bool:
+def _exception_valid(exception: dict[str, Any], difference: dict[str, Any], evidence: dict[str, str]) -> bool:
     if set(exception) != {"difference_id", "observation_sha256", "category", "reason", "evidence"}:
         return False
     return (
         exception.get("difference_id") == difference.get("id")
         and exception.get("observation_sha256") == difference.get("observation_sha256")
-        and exception.get("category") in EXCEPTION_CATEGORIES
+        and exception.get("category") == difference.get("category")
+        and str(exception.get("category")) in EXCEPTION_CATEGORIES
         and bool(str(exception.get("reason", "")).strip())
-        and isinstance(exception.get("evidence"), dict)
-        and bool(exception["evidence"].get("source_manifest_sha256"))
-        and bool(exception["evidence"].get("target_manifest_sha256"))
+        and exception.get("evidence") == evidence
     )
 
 
 def pair_manifests(source_path: Path | str, target_path: Path | str, *, current: dict[str, Any] | None = None,
                    differences: list[dict[str, Any]] | None = None,
-                   exceptions: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                   exceptions: list[dict[str, Any]] | None = None,
+                   review: dict[str, Any] | None = None) -> dict[str, Any]:
     """Pair current iOS/Harmony manifests without inventing missing evidence."""
     source = validate_manifest(source_path, current)
     target = validate_manifest(target_path, current)
     report: dict[str, Any] = {
         "schema": PAIR_SCHEMA,
+        "formal_visual_verified": False,
         "status": "not_run",
         "source": source,
         "target": target,
@@ -169,27 +180,61 @@ def pair_manifests(source_path: Path | str, target_path: Path | str, *, current:
         return report
     source_identity_value = source["manifest"]["identity"]
     target_identity_value = target["manifest"]["identity"]
-    if source_identity_value["page_id"] != target_identity_value["page_id"] or source_identity_value["checkpoint_id"] != target_identity_value["checkpoint_id"]:
-        report["status"] = "blocked"
-        report["reason"] = "page_or_checkpoint_mismatch"
+    if (source_identity_value["platform"], target_identity_value["platform"]) != ("ios", "harmonyos"):
+        report.update(status="blocked", reason="capture_platform_mismatch")
         return report
-    observed = differences or []
+    if any(source_identity_value[key] != target_identity_value[key]
+           for key in ("page_id", "state_id", "checkpoint_id")):
+        report.update(status="blocked", reason="page_state_or_checkpoint_mismatch")
+        return report
+    evidence = {}
+    for name, capture in (("source", source), ("target", target)):
+        evidence[f"{name}_manifest_sha256"] = capture["manifest_sha256"]
+        evidence[f"{name}_screenshot_sha256"] = capture["manifest"]["artifacts"]["screenshot"]["sha256"]
+    report["evidence"] = evidence
+    if review is not None:
+        if review.get("evidence") != evidence:
+            report.update(status="blocked", reason="appearance_review_evidence_mismatch")
+            return report
+        differences = review.get("differences")
+        exceptions = review.get("exceptions", [])
+    if differences is None:
+        report["reason"] = "appearance_review_missing"
+        return report
+    if (not isinstance(differences, list) or any(not isinstance(item, dict) for item in differences)
+            or exceptions is not None and (
+                not isinstance(exceptions, list) or any(not isinstance(item, dict) for item in exceptions))):
+        report.update(status="blocked", reason="invalid_appearance_review")
+        return report
     normalized: list[dict[str, Any]] = []
-    for index, item in enumerate(observed, 1):
+    for index, item in enumerate(differences, 1):
         row = dict(item)
         row.setdefault("id", f"UI-D{index:04d}")
         row.setdefault("severity", "medium")
+        if not isinstance(row["id"], str) or not row["id"]:
+            report.update(status="blocked", reason="invalid_difference_id")
+            return report
+        row.pop("observation_sha256", None)
         row["observation_sha256"] = sha256_bytes(json.dumps(row, ensure_ascii=False, sort_keys=True).encode("utf-8"))
         normalized.append(row)
+    by_id = {item["id"]: item for item in normalized}
+    if len(by_id) != len(normalized):
+        report.update(status="blocked", reason="duplicate_difference_id")
+        return report
     report["differences"] = normalized
     accepted: list[dict[str, Any]] = []
+    accepted_ids: set[str] = set()
     for exception in exceptions or []:
-        found = next((item for item in normalized if item["id"] == exception.get("difference_id")), None)
-        if found is not None and _exception_valid(exception, found):
+        difference_id = exception.get("difference_id")
+        if not isinstance(difference_id, str) or difference_id in accepted_ids:
+            continue
+        found = by_id.get(difference_id)
+        if found is not None and _exception_valid(exception, found, evidence):
             accepted.append(exception)
+            accepted_ids.add(difference_id)
     report["exceptions"] = accepted
-    unresolved = [item for item in normalized if item not in [next((d for d in normalized if d["id"] == e["difference_id"]), None) for e in accepted]]
-    if any(item.get("category") in {"control_missing", "state_mismatch", "route_mismatch", "application_error_dialog"} for item in unresolved):
+    unresolved = [item for item in normalized if item["id"] not in accepted_ids]
+    if any(str(item.get("category")) in FUNCTIONAL_DIFFERENCES for item in unresolved):
         report["status"] = "fail_functional"
         return report
     penalty = sum(SEVERITY_WEIGHTS.get(str(item.get("severity")), 0.02) for item in unresolved)
@@ -207,11 +252,16 @@ def main(argv: list[str] | None = None) -> int:
     pair.add_argument("--source", required=True)
     pair.add_argument("--target", required=True)
     pair.add_argument("--output", required=True)
+    pair.add_argument("--review", type=Path, help="review JSON binding the exact pair evidence and differences")
     args = parser.parse_args(argv)
     if args.command == "validate":
         result = validate_manifest(args.manifest)
     else:
-        result = pair_manifests(args.source, args.target)
+        try:
+            review = _json(args.review.read_bytes(), args.review) if args.review else None
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        result = pair_manifests(args.source, args.target, review=review)
         Path(args.output).write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result.get("status") in {"current", "pass_visual", "fail_visual", "not_run"} else 2

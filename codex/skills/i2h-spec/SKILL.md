@@ -9,7 +9,7 @@ metadata:
   - migration
 ---
 
-> **Codex subagent dispatch convention.** This skill dispatches subagents. In Codex, spawn them with the `spawn_agent` tool and pass `agent_type` = the role name **exactly as written in this skill** — the roles registered under `.codex/agents/*.toml` use the same hyphenated names, so no translation step is involved: `arkts-ui-fixer`, `arkts-ui-test-designer`, `arkts-ui-test-executor`, `arkts-ui-test-generator`, `arkts-ut-fixer`, `hmos-builder`, `i2h-closer`, `i2h-fixer`, `i2h-ios-analyzer`, `i2h-migration-worker`, `i2h-view-converter`. The built-in `general-purpose` agent_type is unchanged. (Claude's `subagent_type` field is written `agent_type` for Codex; `Agent(...)` dispatch calls are `spawn_agent(...)`; there is no `Task` tool in Codex.)
+> Use the host's `spawn_agent` tool for subagent dispatch. For a registered role, pass its name as `agent_type` and include the stage inputs and write scope in the task. Installed role definitions are in `.codex/agents/`: `arkts-ui-fixer`, `arkts-ui-test-designer`, `arkts-ui-test-executor`, `arkts-ui-test-generator`, `arkts-ut-fixer`, `hmos-builder`, `i2h-closer`, `i2h-diagnostic-expert`, `i2h-fixer`, `i2h-ios-analyzer`, `i2h-migration-worker`, `i2h-source-indexer`, `i2h-view-converter`. Use `default` for the built-in generalist. When the host cannot select a role, provide its TOML `developer_instructions` with the task or follow that protocol in the current session.
 
 # i2h-spec
 
@@ -30,9 +30,9 @@ Pipeline 第一步：分析 iOS 项目，生成完整的迁移规格。
 
 - **References / Templates 强制加载（HARD-GATE）**：本 skill body 中所有 `[references/X.md]` / `[templates/Y.md]` 引用，在对应步骤执行时**必须** Read 整个文件作为执行规范，不得仅靠 body 摘要或字段名提示执行。跳过加载 = PROCESS_VIOLATION。
 - **门禁失败处置**：任何门禁 FAIL、轮次用完、连续未收敛，按 [references/gate-handling.md](./references/gate-handling.md) 处理——精确类必须修过；推断/管线/环境类有限轮修复，修不掉记账放行。禁止改工具、改门禁报告、为迁就检测器改产物。
-- **两道审批门**：Phase B 后 **Gate B**、Phase C 后 **Gate C**。默认无人值守：无 blocking findings 自动通过，有 blocking 但已记账也通过。用户明确要求逐个确认时，停在 Gate 等确认。
-- **提问一律选项式**：任何需要用户拍板的时刻，必须给 2–4 个具体选项 + `其他`，恰好一个标「← 推荐」并给理由，用户回复编号即可。无人值守时直接取推荐项，不等待。禁止填空式提问。
-- **baseline 已存在 → 停止**：`spec/baseline/` 存在时，提示用户此项目已生成 spec，询问是否重新生成（覆盖）或退出。
+- **两道审批门**：Phase B 后 **Gate B**、Phase C 后 **Gate C**。普通 findings 沿用现行自动处理；替换组件须按下一条取得明确选择，不能用记账或源码就绪绕过。
+- **替换组件必须确认**：识别到系统组件、SDK、数据服务或 UI 组合需要替换时，完整读取[选型合同](references/component-selection.md)，在 Spec 登记 2–3 个有依据的方案、适用条件、代价、推荐及来源，等待开发者选定后继续。无人值守不得自动取推荐项。已有同应用明确选择时绑定该指示与当轮摘要，不重复询问；账号/费用及运行待验保持原义。其他普通提问沿用选项式决策。
+- **已有规格 → 先判断续跑位置**：安装器创建的空目录可直接进入首次迁移。含 Phase A 机器预扫描产物的项目可复核输入摘要后继续。发现语义规格或阶段回执时按第 2 节处理。
 - **下游强约束**：所有产物必须符合 [references/outputs-and-layout.md](./references/outputs-and-layout.md) 规范，缺失关键字段会导致下游 i2h-plan / i2h-execute 失败。
 
 ---
@@ -70,13 +70,14 @@ Pipeline 第一步：分析 iOS 项目，生成完整的迁移规格。
 
 | 状态 | 行动 |
 |------|------|
-| 不存在 | 初始迁移（执行 Section 3-5） |
-| 已存在 | 提示用户：baseline 已存在，询问是否重新生成（会覆盖）或退出 |
+| 不存在，或只含安装器创建的空目录 | 初始迁移（执行第 3 至 5 节） |
+| 只有 Phase A 机器预扫描产物，例如 `res-index/` 和 `spec/.i2h/resources-inventory.json` | 核对当前输入摘要并查询已有清单，继续尚未完成的 Spec 步骤 |
+| 已有语义规格或阶段回执 | 读取续跑检查结果，继续未完成步骤。需要覆盖已有业务规格时由用户确认 |
 
 判断细节：
-- `spec/baseline/ui-manifest.md` + `spec/baseline/feature-index.md` 两个文件都存在 → baseline 已完成
-- 只有部分文件存在 → 提示 baseline 不完整，建议重新生成
-- 完全不存在 → 初始迁移
+- `spec/baseline/ui-manifest.md` 和 `spec/baseline/feature-index.md` 都存在时，以 `pipeline_resume.py` 对本阶段的回执、输入和产物校验决定是否完成。
+- 已有部分规格时按实际产物恢复相应步骤，保留仍有效的输入和 checkpoint。
+- 找不到已有规格时开始首次语义分析。
 
 ---
 
@@ -108,6 +109,18 @@ python3 "${CODEX_PLUGIN_ROOT:-.agents}/skills/i2h-spec/scripts/ui_evidence.py" \
   --source-index-output spec/.i2h/cache/source-index.json
 ```
 
+项目概览读取 `project-skeleton.json` 和扫描命令返回的资源统计。恢复时用
+[`--inventory-view`](./references/phase-a-ios-scan.md#按需读取扫描证据) 查询已有清单，
+按页或资源类别展开。机器门禁继续读取完整清单。
+
+已有 Xcode 成功构建时，可在同一命令追加 `--compiled-file-list` 和
+`--compiled-build-log`，指向同一项目、target、配置与架构的
+`*.SwiftFileList` 和完整 SwiftDriver 日志。Spec、Plan 和派发依据该次选择读取
+Swift 页面与能力。缺 module、宏或特性上下文的分支留在待证清单，由对应 target
+另行补证。App、扩展和不同配置按各自编译记录判断。
+
+本地化扫描保留各源文件的表名、语言、原始键路径、变体和摘要。用 `--resource-section localization_entries` 查询 `.xcstrings` 的复数、设备变体及 `.stringsdict`，用 `fonts`、`font_registrations`、`themes` 查询字体和主题事实。`target_input_sha256` 覆盖这些源文件。`usage.json` 中的 `ambiguous_localization_source` 需要按目标选择来源，再交给 Execute 转换。
+
 `ui_evidence.py` 同时生成内容寻址的 `spec/.i2h/cache/source-index.json`。索引包含
 全量 Swift 文件的 SHA256、声明行、属性包装器、方法、依赖、路由、资源引用和页面
 归属。索引把可导航屏幕写入 `pages[]`，把 PrimaryButton、BeanBag、
@@ -117,14 +130,20 @@ feature worker 必须先读取索引切片，禁止再次 Read 整个 Swift 项�
 
 #### iOS 专属 UI 风格触发（按命中加载）
 
-在页面交付脚手架生成后，可对当前只读 iOS 源运行：
+已捕获的页面存在代表性材质、小图标或对齐要求时，按[逐态 UI 还原规格](../i2h-execute/references/ios-style-fidelity.md)记录实际状态、负责单元、源证据和预期关系。将 Tab 背板、外轮廓、选中底和前景字形分开记录。将图标的资源语义、可见字形、布局框和点击区分开记录。对齐写清容器、轴、参照边、间距以及随可用宽度的行为。这些区段可由 Plan 与批准比较绑定并传给 Execute。
 
-```bash
-python3 "${CODEX_PLUGIN_ROOT:-.agents}/skills/i2h-spec/scripts/ios_style_triggers.py" \
-  <IOS_SOURCE_ROOT> --output spec/ref/ios-style-triggers.json
-```
+为每个已捕获状态记录状态栏背景、系统前景、顶部避让和应用图标清单。弹层记录打开后的活动层及关闭恢复。应用图标按真实变体绑定源素材和原图可见字形边界。没有应用图标的页面提供源证据。按[逐态 CHECK-3 验收标准](../i2h-execute/references/check3-visual-standard.md)交给 Plan，原件缺失时登记待补证据。
 
-该产物只记录源码锚点、现有 ArkUI Skill 建议、候选原生 API 和回退路径。它不会全局加载玻璃、Popover、Context Menu 等样式 Skill，也不会把 API 26 能力当成当前项目可用能力。Plan 只消费命中的 `suggested_skills`，无命中项保持不触发。
+可复用图标记录原文件、使用来源与实际变体，将资源画布、可见轮廓和触控框分开。系统符号记录轮廓、笔画、填充与实际尺寸供选择等效图形。对需调节透明度的底栏，分别记录玻璃底色、模糊、轮廓、选中底与前景，并用可比背景区域作为实拍调参依据。
+
+存在需要还原的确认弹窗时，在页面 Spec 以批准状态 ID 写区段。标注原图、原树和 Swift 定义。原生面板、文字框与动作框写可复测的尺寸；箭头、圆角、材质和字形写图像观察；系统字号、边距及默认渲染保留系统来源。记录关闭方式和关闭后应保留的业务数据。进入 Plan 时，按 [CHECK-3 对齐义务中的确认弹窗](../i2h-execute/references/check3-alignment.md#确认弹窗的逐态规格) 附该区段摘要。
+
+标准 `ui_evidence.py` 扫描将样式触发项写入 `spec/ref/ios-style-triggers.json`，并在
+`spec/.i2h/target-input.json` 记录证据摘要。Plan 读取同次扫描生成的证据，执行门禁核对摘要。
+源变化时重跑标准扫描。诊断脚本 `ios_style_triggers.py` 单独运行时使用其他输出路径。
+
+该产物记录源码锚点、现有 ArkUI Skill 建议、候选原生 API 和回退路径。Plan 只消费命中的
+`suggested_skills`，依据目标 SDK 判断 API 26 等能力的可用性。
 
 页面分析使用 `pipeline_workers.run_bounded`，默认 4 个 worker，每批 3–5 页。每个
 worker 写入 `spec/.i2h/checkpoints/pages/` 下的独立 checkpoint 和临时目录，失败时只
@@ -146,8 +165,8 @@ receipt 一起写入 manifest，旧的 accessibility JSON 输入保持兼容但�
 ```bash
 python3 .agents/skills/i2h-spec/scripts/ios_runtime_capture.py \
   --project-root . \
-  --project ../cuike-ios/Cuike.xcodeproj \
-  --scheme Cuike \
+  --project ../demo-ios/DemoApp.xcodeproj \
+  --scheme DemoApp \
   --output-dir spec/baseline/ui-snapshots/page_0001_HomeView/states/normal \
   --page-id page_0001_HomeView \
   --state-id normal \
@@ -161,12 +180,18 @@ python3 .agents/skills/i2h-spec/scripts/ios_runtime_capture_plan.py \
   --plan spec/.i2h/ios-runtime-capture-plan.json \
   --output-root spec/baseline/ui-snapshots \
   --project-root . \
-  --project ../cuike-ios/Cuike.xcodeproj \
-  --scheme Cuike \
-  --device-id "$CUIKE_SIMULATOR_ID"
+  --project ../demo-ios/DemoApp.xcodeproj \
+  --scheme DemoApp \
+  --device-id "$IOS_SIMULATOR_UDID"
 ```
 
 计划文件的每个状态必须提供 `page_id`、`state_id`，以及 `accessibility_command` 或已有的 `accessibility_json`。`accessibility_command` 负责在真实 Simulator 中执行确定性导航，并写入环境变量 `I2H_UI_JSON_OUT`。随后的 `I2H_FOREGROUND_RECEIPT_OUT` 必须由同一 XCTest 探针在应用前台且页面就绪后写出，采集器只在 JSON 与 receipt 同时存在时截图。一个状态失败时包装器继续采集其余状态，最终退出码为 2，并在 `capture-plan-manifest.json` 中记录 `blocked_reason`。下游只能把 `status=captured` 的状态作为运行时证据，不能把 partial 汇总伪装成全量通过。
+
+需要共享 XCUITest 会话时，把项目实际的 `--xctest-batch-size`、`--source-root`、`--bundle-id`、`--configuration-id`、`--xctest-target` 和 `--xctest-test-source` 传给上述包装器。需要明确指定已授权的模拟器 ID。包装器在临时源码副本中添加探针，一次编译测试包，按计划顺序执行每个状态。每个状态默认以 `--uitesting` 重新启动应用并独立核对导航、锚点和前台截图握手。需要读取测试夹具的状态可指定 `"launch_mode": "standard"`，用独立测试应用数据执行普通启动。显式启动模式必须出现在实际前台回执中并与计划一致。它使用实际测试应用的构建摘要。仅在已核实该应用的冷启动夹具能独立复位时启用共享会话。
+
+已冻结采集计划且宿主可访问已授权模拟器时，可按 [采集并行交接](./references/ios-capture-overlap.md)
+启动独立 XCUITest 作业。同时执行不消费运行时证据的静态事实、功能和 API 分析。运行时消费者
+以及 Phase A 的收口仍需先取得同一计划的终态回执并交接，保留原有顺序和验收门禁。
 
 如果状态需要进入非默认页面，必须在同一状态写入 `navigation`。它包含 `steps` 和可选的
 `anchors`。step 支持 `tap`、`type_text`、`swipe_up`、`swipe_down`、`wait`，tap/type
@@ -175,12 +200,14 @@ python3 .agents/skills/i2h-spec/scripts/ios_runtime_capture_plan.py \
 或 `switch`，可用 `reveal_swipes` 逐步揭示 ScrollView 内控件。每个 anchor 也必须
 使用同样的 selector，并可声明 `hittable: true`。XCTest 探针会在写出 receipt 前执行
 这些步骤和 anchor 校验，缺少目标时该页面状态为 BLOCKED，禁止把默认首页截图绑定到目标页。
+源状态要求显示键盘时，在 `navigation` 中设 `keyboard_visible: true`，探针会等键盘进入应用视口且其位置稳定后再写前台回执。
 
 批量包装器同时把同一份清单写入目标工程的
 `spec/execution/ios-runtime-capture/capture-plan-manifest.json`。即使
 `--output-root` 指向临时目录，i2h-execute 的 visual scope 也会自动发现该清单，
-把每个已捕获状态的 PNG、accessibility JSON 和 `meta.json` 同步到
-`spec/baseline/ui-snapshots/<page_id>/states/<state_id>`。partial 清单在同步时保持阻断。
+把每个已捕获状态的 PNG 和 accessibility JSON 同步到
+`spec/baseline/ui-snapshots/<page_id>/states/<state_id>`，并把运行时元数据写入页面目录的
+`runtime-meta.json`，保留 Spec 冻结的 `meta.json`。partial 清单在同步时保持阻断。
 
 运行时证据使用 PNG + accessibility JSON。Android 的 `view.xml` 只适用于 legacy
 或 Android 输入，不得作为 iOS 的必需格式。
@@ -195,15 +222,16 @@ XCTest helper 可以通过环境变量 `I2H_UI_JSON_OUT` 或
 
 当只读 iOS 工程没有现成 helper 时，使用随 skill 提供的
 `ios_xctest_accessibility.py`。它只在临时目录复制 Xcode 工程，向已有的 UI test
-源文件追加一次性 probe，并用 `-only-testing:CuikeUITests/I2HAccessibilityCaptureTests/testI2HAccessibilityCapture`
+源文件追加一次性 probe，并用该项目的 XCUITest target 选择 `I2HAccessibilityCaptureTests/testI2HAccessibilityCapture`
 运行该 probe。原始 iOS 工程保持不变。推荐把下面的命令作为
 `ios-runtime-capture-plan.json` 的 `accessibility_command`，其中
 `I2H_SIMULATOR_UDID` 由采集脚本注入：
 
 ```bash
 python3 "${CODEX_PLUGIN_ROOT:-.agents}/skills/i2h-spec/scripts/ios_xctest_accessibility.py" \
-  --project "$IOS_PATH/Cuike.xcodeproj" \
-  --scheme Cuike \
+  --project "$IOS_PATH/DemoApp.xcodeproj" \
+  --scheme DemoApp \
+  --test-target DemoAppUITests --test-source Tests/UITests/DemoAppUITests.swift \
   --destination "platform=iOS Simulator,id=$I2H_SIMULATOR_UDID" \
   --derived-data "$PROJECT_ROOT/spec/.i2h/xctest-helper-derived-data" \
   --log "$PROJECT_ROOT/spec/.i2h/xctest-helper.log"
@@ -256,8 +284,8 @@ python3 "${CODEX_PLUGIN_ROOT:-.agents}/skills/i2h-spec/scripts/ios_xctest_access
 
 #### Step A2a: 确定性骨架生成（脚本优先）
 
-页面的确定性骨架来自上一步 `ui_evidence.py` 的 `pages[]`。复用组件从
-`components[]` 作为共享组件输入，不能为组件创建独立页面或重复执行 runtime capture。
+页面和共享组件的确定性骨架来自上一步扫描。用 `--view-name` 读取分配给当前任务的
+记录，以 `surface` 区分页面与共享组件。不能为组件创建独立页面或重复执行 runtime capture。
 对每个页面 View
 仍必须完整读取源码，并由 LLM 补充用途、复杂度、依赖和导航语义。不存在
 可执行的 `ios-view-analyzer` 脚本时，不得引用悬空路径或把推断字段伪装成脚本事实。
@@ -292,13 +320,26 @@ python3 "${CODEX_PLUGIN_ROOT:-.agents}/skills/i2h-spec/scripts/ios_xctest_access
 
 #### 补充字段到 meta.json
 
-在脚本骨架基础上，补充以下字段：
+页面任务只写自己负责的 `spec/.i2h/checkpoints/pages/semantics/<page_id>.json`。
+按 [逐页与功能 Spec 编写交接](references/spec-authoring.md) 先生成作者输入。只向当前任务提供该对象及共享合同，并保留按状态核对的原件。
+主线程运行脚本合并索引并生成 `meta.json`，消费单页时读取该页元数据。
+字段与旧工程兼容方式见 [逐页语义检查点](./references/phase-a-ios-scan.md#逐页语义检查点)。
+
+```bash
+python3 "${CODEX_PLUGIN_ROOT:-.agents}/skills/i2h-spec/scripts/ios_page_meta.py" \
+  --inventory spec/.i2h/resources-inventory.json \
+  --semantics-dir spec/.i2h/checkpoints/pages/semantics \
+  --merged-semantics-out spec/.i2h/ios-page-semantics.json \
+  --output-root spec/baseline/ui-snapshots
+```
+
+合成后的页面元数据形态如下：
 
 ```json
 {
   // 脚本提取的确定性字段
   "view_name": "HomeView",
-  "file_path": "Cuike/Views/HomeView.swift",
+  "file_path": "DemoApp/Views/HomeView.swift",
   "properties": [...],
   "body_source": "...",
   
@@ -328,8 +369,8 @@ python3 "${CODEX_PLUGIN_ROOT:-.agents}/skills/i2h-spec/scripts/ios_xctest_access
     "manual_adjustments": ["Sheet presentation"]
   },
   "ios_source_anchors": {
-    "primary_file": "Cuike/Views/HomeView.swift",
-    "related_files": ["Cuike/Models/Bean.swift"],
+    "primary_file": "DemoApp/Views/HomeView.swift",
+    "related_files": ["DemoApp/Models/Bean.swift"],
     "key_symbols": ["HomeView.body", "BeanStore.fetchBeans()"]
   }
 }
@@ -362,7 +403,7 @@ python3 "${CODEX_PLUGIN_ROOT:-.agents}/skills/i2h-spec/scripts/ios_xctest_access
 
 ```json
 {
-  "bundle_id": "com.example.cuike",
+  "bundle_id": "com.example.demoapp",
   "version": "1.0.0",
   "permissions": [
     {
@@ -418,16 +459,7 @@ Phase B: 生成 UI 清单
 
 #### Step A1b: 生成静态 UI/资源事实（确定性脚本）
 
-在完成项目骨架扫描后，必须运行随本 skill 安装的静态证据脚本。它是 iOS
-版本对 Android `view.xml`/资源索引的对应物，记录源代码锚点、SwiftUI/UIKit
-页面、Assets.xcassets 变体、本地化条目和代码到资源的引用；它不会猜测运行时值。
-
-```bash
-python3 .agents/skills/i2h-spec/scripts/ui_evidence.py \
-  "$IOS_PATH" \
-  --output spec/.i2h/resources-inventory.json \
-  --res-index spec/baseline/res-index
-```
+使用 Step A1 的 `ui_evidence.py` 已生成的静态证据。它记录源代码锚点、SwiftUI/UIKit 页面、Assets.xcassets 变体、本地化条目和代码到资源的引用。以下产物有缺失或目标输入摘要过期时，重跑 Step A1 的完整命令。
 
 必须验证以下产物存在且 `target_input_sha256` 一致：
 
@@ -510,7 +542,7 @@ Phase B 基于 Phase A 的数据，生成结构化的 UI Spec 文档。
 - [ ] 所有页面都有 page spec
 - [ ] 无 blocking findings（或已记账）
 
-**默认行为**：无人值守，自动通过（无 blocking 或已记账）
+**默认行为**：普通 findings 自动处理；已识别替换组件须完成明确选型，不能记账跳过。
 
 **用户确认模式**（用户明确要求时）：
 停在 Gate B，提供选项：
@@ -685,6 +717,9 @@ Phase C 分析功能模块，生成功能级别的 Spec。
 2. **数据层**：提取 Store/Repository 的核心接口
    - 提取所有 Store 类的接口定义
    - 汇总为统一的数据层说明
+   - 读取 `spec/.i2h/resources-inventory.json` 的 `persistence`。SwiftData 和 Core Data 的模型、
+     声明版本、关系及删除策略以带摘要的来源为准。动态定义、未知键与其他 ORM 保留待核对。
+     在共享规格分别记录源模型、源生成 DDL、目标 schema、目标升级和运行证据。
    
 3. **网络层**：统一的网络请求架构（如适用）
    - 如果有网络请求，提取 HTTP 封装
@@ -771,7 +806,7 @@ done
 - [ ] 所有功能都有 feature spec
 - [ ] 无 blocking findings（或已记账）
 
-**默认行为**：无人值守，自动通过
+**默认行为**：普通 findings 自动处理；替换组件必须已有明确选择。
 
 **用户确认模式**（用户明确要求时）：
 停在 Gate C，提供选项：
@@ -780,7 +815,7 @@ done
 2. 记账放行完成 — 有 findings 但可接受
 3. 停止并修复 — 需要人工介入
 
-记录决策到 `spec/decision-ledger.md`。
+按 [决策账本格式](references/decision-ledger-format.md#3-gate-审批记录格式) 记录 Gate C 的结论、批准来源和仍待验证的范围。Plan 从获批的页面和功能规格读取本轮迁移范围，从账本读取实际作出的前置决策。
 
 ---
 
@@ -838,11 +873,12 @@ done
 创建 `spec/baseline/spec-complete.txt` 作为 **schema-2 JSON marker**。必须
 调用 [marker-contract.md](../i2h-plan/references/marker-contract.md) 中的
 `marker_contract.write_marker()`，传入 `stage="i2h-spec"`、当前
-`target_input_sha256` 和实际生成的 spec 产物（至少
-`spec/.i2h/resources-inventory.json`、`spec/baseline/ui-manifest.md`、
-`spec/baseline/feature-index.md` 中存在的文件）。调用必须在所有产物写完
-之后执行；不要再写 `i2h-spec completed at ...` 纯文本，也不要把 marker
-自身放入 `artifact_paths`。
+`target_input_sha256` 和实际生成的 Spec 产物。封存本轮可用的输入证据、
+`spec/baseline/ui-manifest.md`、`spec/baseline/feature-index.md`、
+`spec/baseline/feature-base.md`、分页和分功能规格，以及已记录 Gate C
+的 `spec/decision-ledger.md`。完整模式同时封存已校验的源端采集交接和状态证据。
+采用逐页填报时，冻结前刷新并检查 `spec/.i2h/spec-authoring.json`，将该文件纳入标记。
+Gate C 获准且实际产物写完后再创建标记，供 Plan 的机械预检复核。
 
 ---
 
@@ -961,3 +997,36 @@ done
 当计划选择高风险功能或 selected smoke 时，可用 `scripts/source_oracle.py` 校验源端预期值。Oracle 只验证当前源文件、行号和引用摘要，不能替代目标侧通过，也不要求为每个页面生成完整用例。未选择或未解析的 case 保留为 `unresolved`。
 
 `ui_obligations` 还会记录嵌入页面候选、条件分支、Sheet/Alert/ConfirmationDialog/Popover/ContextMenu、加载/空态/错误状态标记。它们是交付覆盖输入，不能直接当作运行时状态已观察。
+
+源码索引的 `migration_review` 保留与导航、状态、布局、复用、内容插槽、生命周期和数据边界相关的 Swift 源码锚点。可确认连续的修饰符链保留其原顺序。页面任务只读取自己命中的项。结合 [语义映射](references/ios-to-arkui-semantic-mapping.md) 和实际 SDK 确认候选映射。
+
+
+## 非独立源职责与嵌入子页
+
+如果当前原生清单包含共享基类、条件职责、嵌入子页或非页面 API 消费者，先读
+[源表面合同](references/source-surface-applicability.md)。可选 registry 必须绑定当前全部源身份、
+完整编译选择、独立源审阅及独立范围决定；不自动分类或批准。schema 2 支持有界的
+间接继承、条件 Feature 职责、静态 Feature API 消费与 UIKit 有序分页嵌入。
+保持全部源语义及 AC；真实子页仍是 required 的 embedded 交付单元。原件保留 carrier
+身份，不能借图、造独立窗口、变成 headless 或豁免 native/Form/safe-area。
+无 registry 的现有合同与严格门禁不变；未支持的动态关系和证据缺口必须报告阻断及修复方案。
+普通 prepare/check、元数据、Plan 和 Execute 公共读取器均重验该合同；源码关系通过不等于
+实现或运行通过，也不替代 Gate B/C 和业务范围确认。
+
+
+## 显式源码优先转换交接
+
+项目已明确批准源码优先策略及对应工具能力报告时，按[源码优先交接](references/source-authoritative-handoff.md)生成并复验当前交接。仅当完整源码、选中编译成员、语义、Feature/AC、动作、消费者及已有原件身份都通过原校验时，才使用`mode=source-authoritative`与`status=SOURCE_READY_RUNTIME_PENDING`封存Spec。默认严格门禁不变，历史失败、unknown和原件保持原义。该标记允许Plan继续源码转换，不表示原生或目标运行验收通过。
+
+### Source-first bundle identity
+
+Use the main iOS application Bundle ID as the default migration identity, not the initial HarmonyOS package. New projects enable `bundle_identity_policy=source-ios-v1`; normal `spec_authoring.py prepare` creates and binds `spec/.i2h/bundle-identity.json`. The standalone `.migbot/bin/i2h bundle-identity inspect|prepare|check` entry shows source inputs and selections. Info.plist, selected application PRODUCT_BUNDLE_IDENTIFIER (including generated Info.plist), project/target settings and bounded xcconfig includes are supported. Tests, widgets and extensions do not choose the main identity. Multiple applications/configuration IDs or unresolved/conditional settings require explicit target/configuration selection; stop pending developer input rather than inventing an ID.
+
+Keep source identifier case and spelling. If the source ID is incompatible with HarmonyOS naming, ask for a confirmed `target_bundle_id` exception; never silently normalize. Existing explicitly confirmed target IDs remain exceptions. The target template/profile is not approval. Source facts and SHA-256 are replayed; changes require refreshing affected Spec/Plan. Existing approvals remain on their historical contract until an explicit increment.
+
+With the new policy, the shared Spec marker writer automatically seals the validated bundle identity artifact. Resume rejects a missing/stale identity or a source root different from the native inventory. Do not use a legacy marker to skip identity resolution.
+
+
+### 显式契约驱动实现策略
+
+项目选择 `contract-driven-v1` 时，在正常 schema-2 页面合同标记 `implementation_policy`，源场景及独立业务/UI预期放在 `validation_scenarios`。保留全部组件、布局、状态、交互、AC、原生事实及 unknown，经正常Spec校验和Plan审批绑定。参见 [契约驱动转换](../i2h-execute/references/contract-driven-conversion.md)。目标实现不能改源预期；模板参数和构造方式不定义源正确性。源码优先交接仍走原有授权与pending协议。

@@ -1,6 +1,6 @@
 ---
 name: arkts-scenario-runner
-description: 在 Android/HarmonyOS 模拟器上执行复杂 UI 场景（登录、上传图片、跳转到需要前置状态的页面等），为下游验证 skill（如 arkts-visual-verify、a2h-verify）提供"已登录 / 已上传 / 已导航到 XX 页"的就绪状态。当用户说"先登录再截图"、"模拟上传图片"、"跳过登录直接进首页"、"给我造一个已登录的场景"、"HomePage 需要登录态怎么办"、"visual-verify 过不了登录页"、"复杂交互测试"时触发。即使用户只说"登录"、"上传图片"、"造数据"、"mock 登录态"、"scenario"、"前置条件"，只要上下文涉及模拟器驱动或自动化测试，也应触发。核心能力：adb + hdc 双端驱动、YAML 场景脚本、静态 token 注入登录（后续扩展短信/第三方）、相册图片推送 + 系统 picker 选择。与 arkts-visual-verify 是上下游关系：本 skill 负责"把 App 带到指定状态"，visual-verify 负责在那个状态下截图对比。
+description: 用 adb、hdc 及 YAML 把 Android/HarmonyOS 模拟器带到验证所需状态。执行测试登录、相册上传、跳转和造数据，用于先登录再截图、mock 登录态、复杂交互测试与视觉前置条件。
 metadata:
   tags:
   - automation

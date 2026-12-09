@@ -40,9 +40,9 @@ step3-0（环境检查）→ step3-1（确认应用条件）→ step3-2（代码
 
 ## 全局约束
 
-### 1. TodoWrite 管理
+### 1. 现有变更进度
 
-**注意**：TodoWrite 由编排层 migbot-increment-workflow 统一管理，本 skill 不使用 TodoWrite 工具。
+**注意**：开始前读取本次变更的 todo.md，核对当前阶段与已有产物。
 
 ### 2. todo.md 文件同步
 
@@ -141,7 +141,7 @@ step3-0（环境检查）→ step3-1（确认应用条件）→ step3-2（代码
 
 **HarmonyOS 特殊说明**：
 - CLI 测试在 Linux 环境下不支持，需使用 Windows/macOS
-- 如需 UI 测试支持，可使用 `skill('harmonyos-ui-test')`
+- 如需 UI 测试，执行项目已配置的测试套件。需要从 iOS 迁移验收计划验证业务场景时，使用 `$i2h-verify behavior`。
 
 **检查项**：
 - 测试命令是否可用
@@ -193,7 +193,7 @@ step3-0（环境检查）→ step3-1（确认应用条件）→ step3-2（代码
 
 ### step3-2-1：按照 tasks.md 执行代码生成/修改（TDD 模式）
 
-**约束**：必须使用 `skill('tdd-enforcer')`
+**约束**：必须使用 `$tdd-enforcer`
 
 按照 tasks.md 中定义的任务顺序，对每个 task 执行 TDD 循环：
 

@@ -1,0 +1,6 @@
+interface:
+  display_name: iOS 专用 · 可收展搜索
+  short_description: 依据 iOS 原生系统样式与交互证据，迁移可收展搜索并核验鸿蒙版本回退
+  default_prompt: 使用 $ios-ui-search-presentation，按源证据在实际 ownership 内迁移可收展搜索，保留状态和可验证的近似差异。
+policy:
+  allow_implicit_invocation: false

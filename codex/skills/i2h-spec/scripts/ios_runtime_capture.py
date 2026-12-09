@@ -25,13 +25,15 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 from runtime_view import atomic_json, normalize  # noqa: E402
 from ios_evidence_protocol import bundle_identity, sha256_file, source_identity  # noqa: E402
+from ios_installed_identity import bind_installed_observations, observe_installed_identity  # noqa: E402
+from ios_xctest_accessibility import xcode_project_arguments  # noqa: E402
 
 
 def utc_now() -> str:
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def run_command(command: Sequence[str], *, timeout: int, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def run_command(command: Sequence[str], *, timeout: float, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         list(command),
         check=True,
@@ -155,6 +157,12 @@ def update_snapshot_meta(output_dir: Path, page_id: str, state_id: str, normaliz
     }
     if normalized.get("blocked_reason"):
         state_evidence["blocked_reason"] = normalized["blocked_reason"]
+    if "appearance_context" in normalized:
+        state_evidence.update(
+            appearance_context=normalized["appearance_context"],
+            foreground_receipt_path=(output_dir / "foreground-receipt.json").relative_to(snapshot_root).as_posix(),
+            foreground_receipt_sha256=normalized["foreground_receipt_sha256"],
+        )
     by_state = meta.get("runtime_evidence_by_state")
     if not isinstance(by_state, dict):
         by_state = {}
@@ -172,6 +180,20 @@ def copy_accessibility_json(source: Path, destination: Path) -> None:
     shutil.copy2(source, destination)
 
 
+def _observed_appearance(receipt: dict[str, Any]) -> dict[str, str] | None:
+    if "appearance_context" not in receipt:
+        return None
+    context = receipt["appearance_context"]
+    if (
+        not isinstance(context, dict)
+        or context.keys() - {"color_scheme", "app_mode"}
+        or context.get("color_scheme") not in ("light", "dark")
+        or ("app_mode" in context and context["app_mode"] not in ("system", "light", "dark"))
+    ):
+        raise RuntimeError("invalid appearance_context in XCTest foreground receipt")
+    return context
+
+
 def validate_foreground_receipt(path: Path, *, bundle_id: str, page_id: str, state_id: str) -> dict[str, Any]:
     """Validate the same-run XCTest readiness receipt before taking a screenshot."""
     if not path.is_file():
@@ -180,6 +202,8 @@ def validate_foreground_receipt(path: Path, *, bundle_id: str, page_id: str, sta
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"invalid foreground receipt: {path}: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise RuntimeError(f"invalid foreground receipt object: {path}")
     expected = {
         "schema": "hmigbot-ios-foreground-receipt/1",
         "bundle_id": bundle_id,
@@ -195,6 +219,7 @@ def validate_foreground_receipt(path: Path, *, bundle_id: str, page_id: str, sta
     ]
     if mismatches:
         raise RuntimeError("foreground receipt mismatch: " + ", ".join(mismatches))
+    _observed_appearance(payload)
     return payload
 
 
@@ -218,7 +243,19 @@ def write_foreground_ack(path: Path, *, bundle_id: str, page_id: str, state_id: 
 
 
 def capture(args: argparse.Namespace) -> dict[str, Any]:
+    navigation = args.navigation_json or ""
+    if navigation:
+        if not navigation.lstrip().startswith("{"):
+            navigation = Path(navigation).expanduser().read_text(encoding="utf-8")
+        parsed_navigation = json.loads(navigation)
+        if not isinstance(parsed_navigation, dict) or not isinstance(parsed_navigation.get("steps"), list):
+            raise RuntimeError("navigation JSON must be an object with a steps array")
     project_root = Path(args.project_root).expanduser().resolve()
+    project = Path(args.project).expanduser()
+    if not project.is_absolute():
+        project = project_root / project
+    project = project.resolve()
+    project_arguments = xcode_project_arguments(project)
     output_dir = Path(args.output_dir).expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     xcrun = args.xcrun
@@ -226,10 +263,6 @@ def capture(args: argparse.Namespace) -> dict[str, Any]:
         raise RuntimeError("exact simulator UDID is required when --require-device-id is set")
     device = choose_device(xcrun, args.device_id)
     derived_data = Path(args.derived_data).expanduser().resolve()
-    project = Path(args.project).expanduser()
-    if not project.is_absolute():
-        project = project_root / project
-    project = project.resolve()
     source_root = Path(args.source_root).expanduser().resolve() if args.source_root else None
     source_sha256 = source_identity(source_root) if source_root else None
 
@@ -255,8 +288,7 @@ def capture(args: argparse.Namespace) -> dict[str, Any]:
         run_command(
             [
                 "xcodebuild",
-                "-project",
-                str(project),
+                *project_arguments,
                 "-scheme",
                 args.scheme,
                 "-configuration",
@@ -265,7 +297,6 @@ def capture(args: argparse.Namespace) -> dict[str, Any]:
                 f"platform=iOS Simulator,id={device}",
                 "-derivedDataPath",
                 str(derived_data),
-                "CODE_SIGNING_ALLOWED=NO",
                 "build",
             ],
             timeout=args.timeout,
@@ -282,8 +313,9 @@ def capture(args: argparse.Namespace) -> dict[str, Any]:
     screenshot = output_dir / "ios-runtime.png"
     foreground_receipt = output_dir / "foreground-receipt.json"
     foreground_ack = output_dir / "foreground-capture-ack.json"
-    screenshot_taken = False
     receipt_payload: dict[str, Any] | None = None
+    build_binding: dict[str, Any] | None = None
+    (output_dir / "manifest.json").unlink(missing_ok=True)
     foreground_receipt.unlink(missing_ok=True)
     foreground_ack.unlink(missing_ok=True)
     if args.accessibility_json:
@@ -311,8 +343,8 @@ def capture(args: argparse.Namespace) -> dict[str, Any]:
                 "TEST_RUNNER_I2H_UI_JSON_OUT": str(ui_json),
                 "TEST_RUNNER_I2H_PAGE_ID": args.page_id,
                 "TEST_RUNNER_I2H_STATE_ID": args.state_id,
-                "I2H_NAVIGATION_JSON": args.navigation_json or "",
-                "TEST_RUNNER_I2H_NAVIGATION_JSON": args.navigation_json or "",
+                "I2H_NAVIGATION_JSON": navigation,
+                "TEST_RUNNER_I2H_NAVIGATION_JSON": navigation,
                 "I2H_FOREGROUND_RECEIPT_OUT": str(foreground_receipt),
                 "TEST_RUNNER_I2H_FOREGROUND_RECEIPT_OUT": str(foreground_receipt),
                 "I2H_FOREGROUND_CAPTURE_ACK_OUT": str(foreground_ack),
@@ -333,7 +365,9 @@ def capture(args: argparse.Namespace) -> dict[str, Any]:
             deadline = time.monotonic() + args.timeout
             try:
                 while process.poll() is None:
-                    if not screenshot_taken and ui_json.is_file() and foreground_receipt.is_file():
+                    if time.monotonic() > deadline:
+                        raise RuntimeError(f"accessibility command timed out after {args.timeout}s")
+                    if build_binding is None and ui_json.is_file() and foreground_receipt.is_file():
                         receipt_payload = validate_foreground_receipt(
                             foreground_receipt,
                             bundle_id=app_bundle_id,
@@ -341,8 +375,21 @@ def capture(args: argparse.Namespace) -> dict[str, Any]:
                             state_id=args.state_id,
                         )
                         time.sleep(0.25)
-                        run_command([xcrun, "simctl", "io", device, "screenshot", str(screenshot)], timeout=args.timeout)
-                        screenshot_taken = True
+                        before = observe_installed_identity(
+                            device, app_bundle_id, xcrun=xcrun, timeout=max(0, deadline - time.monotonic()),
+                            compute_digest=bundle_identity,
+                        )
+                        run_command(
+                            [xcrun, "simctl", "io", device, "screenshot", str(screenshot)],
+                            timeout=max(0, deadline - time.monotonic()),
+                        )
+                        after = observe_installed_identity(
+                            device, app_bundle_id, xcrun=xcrun, timeout=max(0, deadline - time.monotonic()),
+                            compute_digest=bundle_identity,
+                        )
+                        build_binding = bind_installed_observations(
+                            before, after, app=app, requested_sha256=identity["bundle_sha256"],
+                        )
                         write_foreground_ack(
                             foreground_ack,
                             bundle_id=app_bundle_id,
@@ -350,10 +397,11 @@ def capture(args: argparse.Namespace) -> dict[str, Any]:
                             state_id=args.state_id,
                             screenshot=screenshot,
                         )
-                    if time.monotonic() > deadline:
-                        process.kill()
-                        raise RuntimeError(f"accessibility command timed out after {args.timeout}s")
                     time.sleep(0.05)
+            except BaseException:
+                if process.poll() is None:
+                    process.kill()
+                raise
             finally:
                 process.wait(timeout=30)
             if process.returncode != 0:
@@ -363,28 +411,42 @@ def capture(args: argparse.Namespace) -> dict[str, Any]:
         raise RuntimeError("accessibility evidence is required. Pass --accessibility-json or --accessibility-command")
     if not ui_json.is_file():
         raise RuntimeError(f"accessibility command did not create {ui_json}")
-    if args.accessibility_command and receipt_payload is None:
-        receipt_payload = validate_foreground_receipt(
-            foreground_receipt,
-            bundle_id=app_bundle_id,
-            page_id=args.page_id,
-            state_id=args.state_id,
-        )
-
-    if not screenshot_taken:
+    if args.accessibility_json:
         run_command([xcrun, "simctl", "io", device, "screenshot", str(screenshot)], timeout=args.timeout)
-        if args.accessibility_command:
-            # Legacy commands may exit without waiting for the acknowledgement.
-            # Keep the artifact explicit so downstream verification can reject
-            # captures that lack the same-run foreground handshake.
-            write_foreground_ack(
-                foreground_ack,
-                bundle_id=app_bundle_id,
-                page_id=args.page_id,
-                state_id=args.state_id,
-                screenshot=screenshot,
-            )
+    elif build_binding is None:
+        raise RuntimeError("XCTest command exited before the same-run foreground capture was acknowledged")
 
+    return write_capture_evidence(args, output_dir=output_dir, device=device, app=app, identity=identity,
+                                  source_sha256=source_sha256, receipt_payload=receipt_payload,
+                                  build_binding=build_binding)
+
+
+def write_capture_evidence(
+    args: argparse.Namespace, *, output_dir: Path, device: str, app: Path, identity: dict[str, str],
+    source_sha256: str | None, receipt_payload: dict[str, Any] | None, build_binding: dict[str, Any] | None,
+) -> dict[str, Any]:
+    ui_json = output_dir / "ios-accessibility.json"
+    screenshot = output_dir / "ios-runtime.png"
+    foreground_receipt = output_dir / "foreground-receipt.json"
+    foreground_ack = output_dir / "foreground-capture-ack.json"
+    appearance = _observed_appearance(receipt_payload) if receipt_payload is not None else None
+    if appearance is not None:
+        observed = validate_foreground_receipt(
+            foreground_receipt, bundle_id=identity["bundle_id"], page_id=args.page_id, state_id=args.state_id
+        )
+        if observed != receipt_payload:
+            raise RuntimeError("XCTest foreground receipt changed during appearance capture")
+    if receipt_payload is not None and build_binding is None:
+        raise RuntimeError("Foreground capture requires stable actual installed app identity")
+    app_info = {**identity, "app_path": str(app)}
+    if build_binding is not None:
+        after_key = ("after_artifact_validation" if "after_artifact_validation" in build_binding
+                     else "after_screenshot")
+        app_info = {
+            **build_binding[after_key],
+            "requested_app_path": build_binding["requested_app_path"],
+            "requested_bundle_sha256": build_binding["requested_bundle_sha256"],
+        }
     ui_payload = json.loads(ui_json.read_text(encoding="utf-8"))
     captured_nodes = ui_payload.get("nodes", []) if isinstance(ui_payload, dict) else []
     raw = {
@@ -393,7 +455,7 @@ def capture(args: argparse.Namespace) -> dict[str, Any]:
         "state_id": args.state_id,
         "captured_at": utc_now(),
         "device": {"udid": device},
-        "app": {**identity, "app_path": str(app)},
+        "app": app_info,
         "evidence_identity": {
             "platform": "ios",
             "page_id": args.page_id,
@@ -402,21 +464,29 @@ def capture(args: argparse.Namespace) -> dict[str, Any]:
             "configuration_id": args.configuration_id,
             "checkpoint_id": args.checkpoint_id,
             "source_sha256": source_sha256,
-            "build_sha256": identity.get("bundle_sha256"),
+            "build_sha256": app_info.get("bundle_sha256"),
             "device_udid": device,
         },
         "screenshot": screenshot.name,
         "ui_json": ui_json.name,
         "nodes": captured_nodes,
     }
+    if build_binding is not None:
+        raw["build_binding"] = build_binding
     if receipt_payload is not None:
         raw["foreground_receipt"] = foreground_receipt.name
         raw["foreground_ack"] = foreground_ack.name
+        if receipt_payload.get("launch_mode"):
+            raw["launch_mode"] = receipt_payload["launch_mode"]
+        if appearance is not None:
+            raw["appearance_context"] = appearance
     if isinstance(ui_payload, dict) and not captured_nodes and isinstance(ui_payload.get("debug_description"), str):
         raw["debug_description"] = ui_payload["debug_description"]
     raw_path = output_dir / "capture.json"
     atomic_json(raw_path, raw)
     normalized = normalize(raw_path)
+    if appearance is not None:
+        normalized["appearance_context"] = appearance
     normalized_path = output_dir / "runtime-evidence.json"
     atomic_json(normalized_path, normalized)
     snapshot_meta = update_snapshot_meta(output_dir, args.page_id, args.state_id, normalized)
@@ -442,7 +512,11 @@ def capture(args: argparse.Namespace) -> dict[str, Any]:
             "ui_json": {"path": ui_json.name, "sha256": normalized.get("ui_json_sha256")},
         },
     }
+    if build_binding is not None:
+        manifest["build_binding"] = build_binding
     if receipt_payload is not None:
+        if "launch_mode" in raw:
+            manifest["launch_mode"] = raw["launch_mode"]
         manifest["artifacts"]["foreground_receipt"] = {
             "path": foreground_receipt.name,
             "sha256": normalized.get("foreground_receipt_sha256"),
@@ -463,7 +537,7 @@ def capture(args: argparse.Namespace) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project-root", required=True)
-    parser.add_argument("--project", required=True, help=".xcodeproj path, relative to project root or absolute")
+    parser.add_argument("--project", required=True, help="explicit .xcodeproj or .xcworkspace path, relative to project root or absolute; no sibling inference")
     parser.add_argument("--scheme", required=True)
     parser.add_argument("--configuration", default="Debug")
     parser.add_argument("--device-id")
@@ -481,7 +555,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--checkpoint-id", help="explicit XCTest/Hypium checkpoint identity")
     parser.add_argument("--accessibility-json")
     parser.add_argument("--accessibility-command")
-    parser.add_argument("--navigation-json", help="JSON navigation steps consumed by the temporary XCTest probe")
+    parser.add_argument("--navigation-json", help="inline JSON or a JSON file with navigation steps for XCTest")
     parser.add_argument("--skip-build", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--timeout", type=int, default=600)
@@ -490,7 +564,7 @@ def main(argv: list[str] | None = None) -> int:
         args.checkpoint_id = f"{args.page_id}:{args.state_id}"
     try:
         result = capture(args)
-    except (OSError, RuntimeError, subprocess.SubprocessError, json.JSONDecodeError, plistlib.InvalidFileException) as exc:
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, json.JSONDecodeError, plistlib.InvalidFileException) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(result, ensure_ascii=False, indent=2))

@@ -68,14 +68,15 @@ ios_source_anchors_ref: {count: 3, source: spec/baseline/features/F001-bean-mana
 ```
 
 **字段说明**：
-- `count`: 锚点数量（与 feature spec 顶部 `ios_source_anchors` 段的条目数一致）
-- `source`: 指向包含锚点的 feature spec 文件
+- `count`: feature Spec 的 `ios_source_anchors.primary_files` 文件数。旧版列表按锚点记录计数。
+- `source`: 指向本 Slice 的 Feature ID 对应的 feature Spec。可使用项目相对路径 `spec/baseline/features/...` 或基线相对路径 `features/...`。
+- 锚点的文件路径基于 `i2h-init` 已确认的 iOS 源目录。
 
 **什么时候填**：
 - `complexity: complex` 的 Slice：**必填**（§7 校验）
 - `complexity: simple` 的 Slice：可省略或 count=0
 
-**iOS 源码锚点类型**（在 feature spec 中定义）：
+**旧版锚点列表的角色类型**（在 feature Spec 中定义）：
 
 | 角色 (role) | iOS 示例 | 说明 |
 |------------|---------|------|
@@ -249,12 +250,12 @@ modifies_files:
 
 **SwiftUI 项目**：
 ```
-- Step 3a: UI 补充 — scope: 0001 (HomeView)（名字级）| input: ui-manifest 对应行 | suggested_skills+: i2h-swiftui-converter
+- Step 3a: UI 补充 — scope: 0001 (HomeView)（名字级）| input: ui-manifest 对应行 | suggested_agents: i2h-view-converter
 ```
 
 **UIKit 项目**：
 ```
-- Step 3a: UI 补充 — scope: 0005 (ProfileViewController)（名字级）| input: ui-manifest 对应行 | suggested_skills+: i2h-uikit-converter
+- Step 3a: UI 补充 — scope: 0005 (ProfileViewController)（名字级）| input: ui-manifest 对应行 | suggested_agents: i2h-view-converter
 ```
 
 #### Step 3b: ViewModel + 状态管理
@@ -326,7 +327,7 @@ modifies_files:
 
 | iOS 功能 | suggested_skills+ |
 |---------|-------------------|
-| Sign in with Apple | arkts-login |
+| 已核对的 Sign in with Apple，且已确认华为账号方案 | ios-apple-sign-in-to-huawei |
 | Apple Pay / StoreKit | arkts-payment |
 | UNUserNotificationCenter | arkts-notification |
 | CoreLocation | arkts-location |
