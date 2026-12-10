@@ -309,7 +309,7 @@ def readiness(executions, blockers=()):
     return 'BOUND_FOR_EXECUTION'
 
 
-def run(root, plan_path, kind, *, timeout=120, hap=None, handoff=None, hdc='hdc'):
+def run(root, plan_path, kind, *, timeout=120, hap=None, handoff=None, hdc='hdc', ui_preview=False):
     if kind not in {'host-unit', 'sdk-fixture', 'app-build', 'native-ui'}:
         raise ValueError('unsupported execution kind')
     if type(timeout) not in {int,float} or not math.isfinite(timeout) or not 1 <= timeout <= 900:
@@ -319,6 +319,12 @@ def run(root, plan_path, kind, *, timeout=120, hap=None, handoff=None, hdc='hdc'
     with locked(folder):
         records = events(folder)
         ref, plan, bindings, unit = _plan(root, records, plan_path)
+        from .ui_design_review import unit_status
+        design = unit_status(root, records, plan['dispatch_id'])
+        if ui_preview and kind != 'app-build':
+            raise ValueError('ui-preview only permits the minimum app build needed to display current UI')
+        if design['policy'] and design['status'] != 'DESIGN_REVIEWED' and not ui_preview:
+            raise ValueError('UI design review is pending, failed or stale; implement/review UI before normal execution')
         previous = []
         for event in records:
             if event.get('event') != 'contract_execute' or not event.get('dispatch_id','').startswith(unit['unit_id']+'.attempt-'):
@@ -424,7 +430,8 @@ def run(root, plan_path, kind, *, timeout=120, hap=None, handoff=None, hdc='hdc'
                    'build_artifact_origin':hap if kind in {'app-build','sdk-fixture'} else None,
                    'build_artifact': artifact, 'detail': detail,
                    'runtime': 'SOURCE_SCENARIOS_EXECUTED' if kind == 'native-ui' else 'NOT_RUN',
-                   'visual': 'NOT_VERIFIED', 'acceptance_complete': False}
+                   'visual': 'NOT_VERIFIED', 'acceptance_complete': False,
+                   'execution_purpose': 'UI_PREVIEW_ONLY' if ui_preview else 'NORMAL', 'ui_design_at_execution': design}
         # Write into the allocated execution folder, retaining failed/timeout observations too.
         for name, data in files.items():
             (work / name).write_bytes(data)
@@ -493,7 +500,9 @@ def assess(root, plan_path):
         blockers = [r for r in original if r['code'] != 'page_ui_contract_unbound']
         kinds = {r['kind'] for r in executions if r['status'] == 'PASS'}
         status = readiness(executions,blockers)
-        return {'schema_version': 1, 'kind': 'contract-conversion-assessment', 'status': status,
+        from .ui_design_review import unit_status
+        design = unit_status(root, records, plan['dispatch_id'])
+        return {'schema_version': 1, 'kind': 'contract-conversion-assessment', 'status': status, 'ui_design': design,
                 'plan': ref, 'required_states': plan['required_states'],
                 'source_expectations_sha256': plan['source_expectations_sha256'],
                 'obligations': sorted(plan['source_expectations']['obligations']),
@@ -548,8 +557,11 @@ def next_steps(root):
                           'can_execute': False, 'detail': str(exc)})
             continue
         kinds = {r['kind'] for r in result['execution_receipts'] if r['status'] == 'PASS'}
+        design = result['ui_design']
         if result['status'] == 'REPAIR_REQUIRED':
             action = 'repair_confirmed_contract_defect'
+        elif design['policy'] and design['status'] != 'DESIGN_REVIEWED':
+            action = 'implement_or_review_ui_design'
         elif result['status']=='EVIDENCE_BLOCKED':
             action = 'resolve_contract_environment_or_evidence'
         elif 'app-build' not in kinds:
@@ -559,7 +571,8 @@ def next_steps(root):
         else:
             action = 'run_signed_runtime_and_visual_verification'
         units.append({'unit_id': name, 'status': result['status'], 'next_action': action,
-                      'plan': result['plan'], 'can_execute': result['status'] not in {'REPAIR_REQUIRED','EVIDENCE_BLOCKED'},
+                      'plan': result['plan'], 'can_execute': (result['status'] not in {'REPAIR_REQUIRED','EVIDENCE_BLOCKED'}
+                        and (not design['policy'] or design['status'] == 'DESIGN_REVIEWED')),
                       'runtime': 'NOT_RUN', 'visual': 'NOT_RUN',
                       'original_g0_status': result['original_g0_status']})
     actionable = next((row for row in units if row['next_action'] not in {

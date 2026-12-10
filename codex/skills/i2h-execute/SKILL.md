@@ -17,6 +17,17 @@ metadata:
 
 **Pipeline 第三步**：执行实际的代码转换，生成可编译的 HarmonyOS 应用。
 
+
+## UI-first 执行责任（ui-first-v1）
+
+派发包的 ui_reuse_context 给出源样式及已有资源/主题/共享实现候选。先按源样式复用，再说明必要自绘；新设计任务 v2 用 realization_choices 记录具体实现与实际目标依赖。文件名相同不证明图标等价，整屏相似度不能替小控件验收。详见下述 UI 优先执行合同。
+
+按源设计/现有图与规格完成 UI → 每个页面和批准状态的模型设计审查 → 编译适配 → 实际视觉与操作。Feature-owned、嵌入页、弹窗和共享宿主也必须落实 UI owner；不在 UI 清单的页面先补 Plan 责任，不能用 Feature 已实现跳过。不得以默认蓝字 Button、文字图标或占位布局替代明确源设计。可选择不同合法 ArkUI 实现，不锁模板或新增 SDK 白名单。
+
+按 [UI 优先执行合同](references/ui-first-execution.md) 使用 ui_dispatch.py design-task / design-review 和 stage1_acceptance.py --kind next。源码与当前目标代码、已有原图/树、逐态及逐义务是模型审查输入，脚本只校身份、范围、摘要、新鲜度和状态。目标或实际共享依赖改动后复审受影响页面；有效且未变的审查直接复用。
+
+UI_IMPLEMENTED 只是实现者绑定代码的声明；DESIGN_REVIEWED 只是模型设计审查。BUILD_VERIFIED 与原生视觉/行为验收分层记录；编译、安装或点击通过均不等于 UI/视觉通过。展示当前 UI 的必要接线和最小构建允许用显式 --ui-preview，但不能作为批量编译或业务完成的旁路。编译修复不得退化设计。手动设备验收保持待验，不代填 PASS。原 FAIL、unknown、全部源义务和修复预算继续保留。
+
 ## 🎯 定位
 
 基于 `i2h-spec` 生成的规格和 `i2h-plan` 生成的计划，自动完成：

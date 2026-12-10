@@ -42,6 +42,8 @@ to determine whether product code may be edited.
 
 # i2h-verify
 
+CHECK-1 的工程顶层包含归档、构建证据或非生产源码时，先阅读[显式生产范围](references/production-scope.md)。使用工程自身配置完整定义模块及共享源范围，绑定当前配置/文件摘要；保持真实工程根，不放宽生产链接、输入失败或16条规则。
+
 生成或修正原生runner时，先读[原生场景与到达证据](references/native-scenario-receipts.md)。
 使用随包增量记录器绑定语义步骤与实际原树；批准的目标状态谓词由消费门禁重放。
 

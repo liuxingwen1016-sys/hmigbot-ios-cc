@@ -262,7 +262,7 @@ def source_only_proof_states(root, inventory_path, inventory, unit, packet):
 
 
 def prepare(root, unit_id, attempt, *, no_working_copies=False, check_only=False, resume_pending=False,
-            _scope=None, _records=None):
+            _scope=None, _records=None, _ui_first=True):
     if not NAME.fullmatch(unit_id) or attempt < 1:
         raise ValueError('unit_id must be a safe identifier and attempt must be positive')
     _, _, index, inventory_path, inventory_bytes, inventory = _scope if _scope is not None else _dispatch_scope(root)
@@ -557,6 +557,17 @@ def prepare(root, unit_id, attempt, *, no_working_copies=False, check_only=False
                 for drawing_binding in drawing_bindings:
                     verify_drawing_definition_digest(drawing_binding['definition'], source_root)
                 packet['drawing_component_bindings'] = drawing_bindings
+        from .ui_reuse_context import discover
+        context = discover(root, unit)
+        if not check_only:
+            for candidate in context['candidates']:
+                path = _project_file(root, candidate['path'])
+                obj = store_artifact(folder, candidate['sha256'], checked_artifact(path, candidate['sha256']), path.suffix)
+                candidate['object'] = project_relative(root, obj)
+        packet['ui_reuse_context'] = context
+        if _ui_first:
+            from .ui_design_review import responsibility
+            packet['ui_execution_policy'] = responsibility(unit)
         if check_only:
             if _scope is None:
                 checked_artifact(inventory_path, source['sha256'])
@@ -587,6 +598,26 @@ def prepare(root, unit_id, attempt, *, no_working_copies=False, check_only=False
             'Record every required input by input_id in input_applications.',
             'Write the declared output and its conversion report, then call ui_dispatch.py complete.', '',
         ]
+        prompt.extend(['', 'UI-first: implement the complete source design before bulk compilation or business wiring. '
+            'Feature-owned and embedded pages retain this unit UI owner. Read source and existing images; '
+            'preserve layout/scroll, safe areas, toolbars, real icons, typography, colors, spacing and states. '
+            'Default controls or text symbols may not replace an explicit source design as final UI. '
+            'After implementation, call ui_dispatch.py design-task --project-root . --dispatch-id ' + dispatch_id +
+            ' (repeat --target-file for actual shared UI dependencies), then model-review every task requirement '
+            'using bound inputs and target snapshots. Archive via design-review before normal compilation. '
+            'Only an explicit contract-run --ui-preview app-build may build minimally to display this UI; '
+            'preview/compile/install/click success never equals design or native visual PASS. '
+            'Compilation edits require affected design review again; keep valid unrelated reviews.'])
+        prompt.extend(['', 'Before drawing or substituting UI, read ui_reuse_context in packet.json. '
+            'Reuse the actual source artwork and suitable existing SVG/Image, theme and shared style implementations first. '
+            'Candidates carry snapshots and hashes, not equivalence verdicts. Confirm outline/fill, glyph details, '
+            'state, original visible size, grouping, toolbar/background and source colors. A matching filename is not proof. '
+            'Record source-specific realization_choices in the design review; give a reason and actual target dependencies '
+            'when native configuration or custom rendering is needed. Do not automatically switch Path to Canvas, '
+            'add glass to every Button, or use a demo width/inset as a universal iOS value. '
+            'Follow existing approved native recipes and use apply-artwork for approved source copies.'])
+        for candidate in context['candidates']:
+            prompt.append('- Reuse candidate (inspect before selection): ' + candidate['path'] + ' SHA-256 ' + candidate['sha256'])
         for item in inputs:
             prompt.append(f'- {item["input_id"]} {originals[item["input_id"]]}')
         if packet.get('bundle_identity'):
@@ -916,7 +947,8 @@ def complete(root, dispatch_id):
         prepared, packet, files = read_prepared(root, records, dispatch_id)
         existing = read_completed(root, records, dispatch_id)
         if existing:
-            return existing
+            from .ui_design_review import unit_status
+            return {**existing, 'ui_design': unit_status(root, records, dispatch_id)}
         unit = select_unit(json.loads(files['inventory.json']), prepared['unit_id'])
         for item in packet['required_inputs']:
             checked_artifact(_project_file(root, item['object']), item['sha256'])
@@ -1048,7 +1080,8 @@ def complete(root, dispatch_id):
         result = {**prepared, 'status': preflight['status'], 'archive_path': project_relative(root, archive),
                   'preflight_sha256': sha256(files['preflight.json']), 'failure_findings': errors}
         append_event(folder, records, {'event': 'complete', 'dispatch_id': dispatch_id, 'result': result})
-        return result
+        from .ui_design_review import unit_status
+        return {**result, 'ui_design': unit_status(root, events(folder), dispatch_id)}
 
 
 def apply_native_controls(root, dispatch_id, *, node_ids=None):
@@ -1246,7 +1279,7 @@ def prior_authority_history(root, records, inventory_hash):
 
 
 def packet_inputs(packet):
-    return {key: value for key, value in packet.items() if key not in {'attempt', 'dispatch_id'}}
+    return {key: value for key, value in packet.items() if key not in {'attempt', 'dispatch_id', 'ui_reuse_context'}}
 
 
 def resumable_preparation(root, unit_id, packet, *, records=None):
@@ -1254,8 +1287,7 @@ def resumable_preparation(root, unit_id, packet, *, records=None):
     folder = dispatch_root(root)
     if records is None:
         records = events(folder)
-    rows = [event['result'] for event in records if event['result']['unit_id'] == unit_id
-            and event['event'] == 'prepare']
+    rows = [event['result'] for event in records if event['event'] == 'prepare' and event['result']['unit_id'] == unit_id]
     checkpoint = packet['inventory_source']['sha256']
     # The event does not duplicate the inventory digest. Verify it from the frozen packet.
     completed_ids = {event['dispatch_id'] for event in records if event['event'] == 'complete'}

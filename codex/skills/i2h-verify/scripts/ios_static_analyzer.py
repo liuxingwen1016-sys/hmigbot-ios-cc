@@ -14,6 +14,8 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from typing import List, Dict, Tuple
 
+import production_scope
+
 
 # Match quoted literals before reading comment delimiters inside them.
 NON_CODE = re.compile(
@@ -162,8 +164,12 @@ class InputFailure(Exception):
 class IOSStaticAnalyzer:
     """iOS 静态分析器"""
 
-    def __init__(self, project_root: str):
+    def __init__(self, project_root: str, production_scope=None):
         self.project_root = Path(project_root).absolute()
+        self.production_scope_path = production_scope
+        self.production_contract = None
+        self._scope_initialized = False
+        self.production_scope_active = production_scope is not None
         self._sources: dict[str, tuple[list[str], list[str]]] = {}
         self._texts = {}
         self._snapshot = {}
@@ -175,11 +181,25 @@ class IOSStaticAnalyzer:
         found = {}
         if not self.project_root.is_dir():
             raise InputFailure('ROOT', '项目根不是可读目录', self.project_root)
+        standard = self.project_root / production_scope.DEFAULT_SCOPE
+        self.production_scope_active = (self.production_scope_path is not None
+                                        or standard.exists() or standard.is_symlink())
+        try:
+            contract = production_scope.resolve(self.project_root, self.production_scope_path)
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+            raise InputFailure('PRODUCTION_SCOPE', str(error), self.project_root) from error
+        if self._scope_initialized and self.production_contract != contract:
+            raise InputFailure('CHANGED', '生产范围或配置在检查期间变化', self.project_root)
+        self.production_contract = contract
+        self._scope_initialized = True
+        roots = ([self.project_root / name for name in contract['source_roots']]
+                 if contract else [self.project_root])
 
         def failed(error):
             raise InputFailure('READ', str(error), error.filename)
 
-        for directory, dirs, names in os.walk(self.project_root, followlinks=False, onerror=failed):
+        for directory, dirs, names in (entry for source_root in roots
+                                      for entry in os.walk(source_root, followlinks=False, onerror=failed)):
             parent = Path(directory)
             keep = []
             for name in sorted(dirs):
@@ -205,8 +225,11 @@ class IOSStaticAnalyzer:
                     data.decode('utf-8')
                 except (OSError, UnicodeError, ValueError) as error:
                     raise InputFailure('READ', str(error), path) from error
-                found[str(path)] = (hashlib.sha256(data).hexdigest(), stat.st_dev,
-                                    stat.st_ino, stat.st_size, stat.st_mtime_ns)
+                signature = (hashlib.sha256(data).hexdigest(), stat.st_dev,
+                             stat.st_ino, stat.st_size, stat.st_mtime_ns)
+                if str(path) in found and found[str(path)] != signature:
+                    raise InputFailure('CHANGED', '重叠生产范围中的源码发生变化', path)
+                found[str(path)] = signature
         return found
 
     def prepare_sources(self):
@@ -365,6 +388,8 @@ class IOSStaticAnalyzer:
         self._sources.clear()
         self._texts.clear()
         self._snapshot.clear()
+        self.production_contract = None
+        self._scope_initialized = False
         results = {
             'project_root': str(self.project_root),
             'total_checks': len(STATIC_CHECKS),
@@ -417,6 +442,10 @@ class IOSStaticAnalyzer:
             'file_count': len(self._snapshot),
             'status': 'BLOCKED' if results['input_error_count'] else 'COMPLETE',
         }
+        if self.production_contract is not None or self.production_scope_active:
+            results['source_scope'].update(
+                basis=production_scope.BASIS, production_scope=self.production_contract,
+                inventory_sha256=production_scope.digest(results['source_scope']['files']))
 
         # 统计
         results['summary']['total_violations'] = len(results['findings'])
@@ -494,11 +523,12 @@ def main():
     parser.add_argument('--json', action='store_true', help='输出 JSON 格式')
     parser.add_argument('--output', '-o', help='输出文件路径')
     parser.add_argument('--verbose', '-v', action='store_true', help='详细输出')
+    parser.add_argument('--production-scope', help='project-relative production scope contract; default: active .migbot/verify-production-scope.json')
 
     args = parser.parse_args()
 
     # 执行分析
-    analyzer = IOSStaticAnalyzer(args.project_root)
+    analyzer = IOSStaticAnalyzer(args.project_root, production_scope=args.production_scope)
     if args.json:
         with redirect_stdout(sys.stderr):
             results = analyzer.analyze_all()
@@ -507,6 +537,12 @@ def main():
 
     # 输出结果
     try:
+        if args.output and analyzer.production_contract is not None:
+            checked = {str(analyzer.project_root / row['path'])
+                       for row in analyzer.production_contract['config_inputs']}
+            checked.update(analyzer._snapshot)
+            if str(Path(args.output).resolve()) in checked:
+                raise OSError('report output must not replace a checked production input')
         if args.json:
             output = json.dumps(results, indent=2, ensure_ascii=False)
             if args.output:

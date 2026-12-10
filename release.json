@@ -4,7 +4,7 @@
   "skills": 119,
   "agents": 13,
   "commands": 8,
-  "production_files": 2420,
+  "production_files": 2426,
   "retained_production_bytes_unchanged": true,
   "included_stages": [
     "Init",

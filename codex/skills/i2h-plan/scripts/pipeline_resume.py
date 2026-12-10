@@ -716,7 +716,8 @@ def _verify_script(name: str):
     try:
         sys.path.insert(0, str(scripts))
         entry = import_module(name)
-        for module in (entry, import_module("check1_runner"), import_module("ios_static_analyzer")):
+        for module in (entry, import_module("check1_runner"), import_module("ios_static_analyzer"),
+                       import_module("production_scope"), import_module("verify_json5")):
             if Path(module.__file__).resolve() != scripts / f"{module.__name__}.py":
                 raise ImportError(f"Unexpected source for {module.__name__}")
         return entry

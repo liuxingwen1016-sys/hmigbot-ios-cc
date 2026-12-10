@@ -329,6 +329,8 @@ def _claims_main(path, manifest, root, dry):
         if ui - aliases.keys():
             raise ValueError(f"unknown approved UI page: {', '.join(sorted(ui - aliases.keys()))}")
         ui = {aliases[alias] for alias in ui}
+    from lib.ui_design_review import require_for_claims
+    require_for_claims(root, ui, features)
     brief = _section(manifest, 'brief', {'path', 'content'})
     staged = [registry] if registry else []
     if brief:

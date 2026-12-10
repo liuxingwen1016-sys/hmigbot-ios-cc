@@ -219,7 +219,9 @@ def summarize(root, scope_path, report_path=None, wiring_contract=None, build_pa
     if before != source_digest(root) or (scope_hash is not None and scope_hash != sha256(scope_path.read_bytes())):
         raise ValueError('target source or scope changed during Stage-1 summary')
     assessed = bool(visual and visual['assessment_complete']) and not requires_smoke
-    complete = (g1['status'] == build_status == visual_status == 'PASS'
+    from .ui_design_review import progress as design_progress
+    design = design_progress(root)
+    complete = (not (design and design['enabled'] and not design['design_complete']) and g1['status'] == build_status == visual_status == 'PASS'
                 and visual is not None and visual_passed(visual, requires_smoke))
     phase = 'pending'
     if g1['status'] == 'PASS':
@@ -231,7 +233,7 @@ def summarize(root, scope_path, report_path=None, wiring_contract=None, build_pa
     return {
         'schema_version': 2, 'policy_gate': 'execute.stage1-summary',
         'status': 'PASS' if complete else 'FAIL' if 'FAIL' in (visual_status, build_status) else 'BLOCKED',
-        'phase': phase, 'stage1_complete': complete, 'assessment_complete': assessed,
+        'phase': phase, 'stage1_complete': complete, 'ui_design': design, 'assessment_complete': assessed,
         'structural': g1['status'], 'build': build_status, 'visual': visual_status,
         'raw_visual': visual['status'] if visual else visual_status, 'visual_round': round_receipt,
         'accepted_differences': [],
@@ -299,6 +301,10 @@ def next_step(root, scope_path, report_path=None, wiring_contract=None, build_pa
         # An approved free implementation may continue actual conversion/build/testing
         # while original G0/G1 remain visible. This does not complete Stage 1 or Verify.
         action = contract_progress['next_action']
+    design = summary.get('ui_design')
+    if (design and design['enabled'] and not design['design_complete']
+            and not failed and action not in {'repair_compile', 'stop_with_compile_defects', 'resolve_build_blocker', 'repair_confirmed_contract_defect'}):
+        action = 'implement_or_review_ui_design'
     return {**summary, **({'conversion_progress': contract_progress} if contract_progress else {}),
             **({'execution_admission': 'ACTION_AVAILABLE'} if contract_usable and action in {
                 'build_current_contract_hap', 'run_source_bound_native_or_business_checks',

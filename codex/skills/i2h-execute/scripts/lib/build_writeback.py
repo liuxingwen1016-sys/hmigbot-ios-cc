@@ -24,6 +24,9 @@ def _unique_object(items):
 
 def build(intent: dict, root: Path | str):
     root = Path(root).resolve()
+    from .ui_design_review import require_for_claims
+    require_for_claims(root, intent.get('ui_manifest', {}).get('converted', []),
+                       intent.get('feature_index', {}).get('implemented', []))
     unconverged = intent.get('fv1_unconverged')
     orphans = set()
     if unconverged is not None:

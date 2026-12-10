@@ -13,6 +13,7 @@ import sys
 import tempfile
 
 from ios_static_analyzer import STATIC_CHECKS
+import production_scope
 
 
 REPORT_PATH = Path('spec/verify/check1/check1_result.json')
@@ -56,7 +57,9 @@ def validate_report(report, root, returncode):
     if not integer(inputs) or not integer(summary.get('input_error_count')) or summary['input_error_count'] != inputs:
         raise ValueError('Invalid input error count')
     scope = report['source_scope']
-    if scope['basis'] != 'project_source_candidates_by_reserved_directory_exclusions' or scope['build_graph_verified'] is not False:
+    if not isinstance(scope, dict):
+        raise ValueError('Source scope must be an object')
+    if scope['basis'] not in {'project_source_candidates_by_reserved_directory_exclusions', production_scope.BASIS} or scope['build_graph_verified'] is not False:
         raise ValueError('Unknown source scope contract')
     if not isinstance(scope['files'], list) or type(scope['file_count']) is not int or scope['file_count'] != len(scope['files']):
         raise ValueError('Invalid source scope')
@@ -68,6 +71,10 @@ def validate_report(report, root, returncode):
         if str(path) in paths or not isinstance(digest, str) or len(digest) != 64 or any(c not in '0123456789abcdef' for c in digest):
             raise ValueError('Invalid source inventory')
         paths.add(str(path))
+    if scope['basis'] == production_scope.BASIS and not inputs:
+        production_scope.validate(root, scope)
+    elif not inputs and production_scope.scope_path(root) is not None:
+        raise ValueError('legacy report cannot replace the active production scope contract')
     counts, by_rule, input_findings = collections.Counter(), collections.Counter(), 0
     for row in findings:
         if row['level'] not in {'ERROR', 'WARN'}:
@@ -129,10 +136,13 @@ def replay_check1(root, lines):
         raise ValueError('Static analysis digest is missing, duplicated or different')
     archived = parse_report(raw)
     validate_report(archived, root, 0)
+    arguments = []
+    if archived['source_scope']['basis'] == production_scope.BASIS:
+        arguments = ['--production-scope', archived['source_scope']['production_scope']['scope_file']['path']]
     try:
         process = subprocess.run(
             [sys.executable, '-B', str(Path(__file__).with_name('ios_static_analyzer.py')),
-             str(root), '--json'], capture_output=True, timeout=180, check=False)
+             str(root), '--json', *arguments], capture_output=True, timeout=180, check=False)
     except subprocess.TimeoutExpired as error:
         raise ValueError('Static analysis replay timed out') from error
     current = parse_report(process.stdout)
@@ -150,13 +160,23 @@ def replay_check1(root, lines):
             'error_count': current['summary']['error_count'], 'warn_count': current['summary']['warn_count']}
 
 
-def run_check1(project_root, output_dir):
+def run_check1(project_root, output_dir, production_scope_file=None):
     root = Path(project_root).resolve()
     output = Path(output_dir).resolve()
     result = {'status': 'ERROR', 'error_count': 0, 'warn_count': 0,
               'checker_exit_code': None, 'project_root': str(root), 'report': None}
     folder = None
     try:
+        try:
+            binding = production_scope.resolve(root, production_scope_file)
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError):
+            binding = None  # The scanner still produces its structured BLOCKED input report.
+        if (production_scope_file is not None
+                and (root / production_scope_file).resolve() == output / 'check1_result.json'):
+            raise ValueError('report output must not replace its production scope input')
+        if binding and str(output / 'check1_result.json') in {
+                str(root / row['path']) for row in binding['config_inputs']}:
+            raise ValueError('report output must not replace a production configuration')
         output.mkdir(parents=True, exist_ok=True)
         folder = Path(tempfile.mkdtemp(prefix='check1-run-', dir=output))
         result['invocation_directory'] = str(folder)
@@ -167,7 +187,8 @@ def run_check1(project_root, output_dir):
         with (folder / 'stdout.log').open('w') as stdout, (folder / 'stderr.log').open('w') as stderr:
             process = subprocess.run(
                 [sys.executable, '-B', str(Path(__file__).with_name('ios_static_analyzer.py')),
-                 str(root), '--json', '--output', str(report_path)],
+                 str(root), '--json', '--output', str(report_path),
+                 *(['--production-scope', production_scope_file] if production_scope_file is not None else [])],
                 stdout=stdout, stderr=stderr, timeout=180, check=False)
         result['checker_exit_code'] = process.returncode
         report = parse_report(report_path.read_bytes())
@@ -193,8 +214,9 @@ def main():
     parser.add_argument('--project-root', required=True)
     parser.add_argument('--output-dir', required=True)
     parser.add_argument('--shell-summary', action='store_true')
+    parser.add_argument('--production-scope', help='project-relative production scope contract; active default is used automatically')
     args = parser.parse_args()
-    result = run_check1(args.project_root, args.output_dir)
+    result = run_check1(args.project_root, args.output_dir, args.production_scope)
     if args.shell_summary:
         print(result['status'], result['error_count'], result['warn_count'])
     else:

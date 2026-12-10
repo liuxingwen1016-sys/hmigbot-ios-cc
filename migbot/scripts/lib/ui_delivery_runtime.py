@@ -192,6 +192,14 @@ def stage_execute_skill(source: Path, target: Path) -> None:
         if version!=2:
             raise ValueError('host-chain contracts require schema-2 runtime checksums')
         expected_files.add(_HOST_CHAIN_RUNTIME)
+    if (staged / 'lib/ui_design_review.py').exists():
+        if version != 2:
+            raise ValueError('UI-first design review requires schema-2 runtime checksums')
+        expected_files.add('lib/ui_design_review.py')
+    if (staged / 'lib/ui_reuse_context.py').exists():
+        if version != 2:
+            raise ValueError('UI reuse context requires schema-2 runtime checksums')
+        expected_files.add('lib/ui_reuse_context.py')
     if set(checksums) != expected_files:
         missing = sorted(expected_files - checksums.keys())
         unexpected = sorted(checksums.keys() - expected_files)
@@ -206,6 +214,8 @@ def stage_execute_skill(source: Path, target: Path) -> None:
             expected_help += ('apply-glass-button-style',)
         if _NATIVE_CONTROLS in expected_files and entry == 'ui_dispatch.py':
             expected_help += ('apply-native-controls',)
+        if 'lib/ui_design_review.py' in expected_files and entry == 'ui_dispatch.py':
+            expected_help += ('design-task', 'design-review', 'design-status')
         if _CONTRACT_RUNTIME <= expected_files and entry == 'ui_dispatch.py':
             expected_help += ('contract-plan', 'contract-run', 'contract-assess')
         if _CHECK3_ITEMS_RUNTIME in expected_files and entry == 'stage1_visual_report.py':
